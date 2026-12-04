@@ -15,6 +15,8 @@
  * License: GPLv2 or later
  * License URI: http://www.gnu.org/licenses/gpl-2.0.html
  */
+
+
  
  if( ! class_exists( 'Scriptbill' ) ){
 	class Scriptbill {
@@ -102,6 +104,31 @@
 			require plugin_dir_path(__FILE__) . 'phpsocket/server/server.php';
 		}
 		
+		private function encryptData($data, $key) {
+			// 12-byte IV recommended for AES-GCM
+			$iv = random_bytes(12);
+			$tag = '';
+
+			$ciphertext = openssl_encrypt(
+				$data,
+				'aes-256-gcm',
+				$key,
+				OPENSSL_RAW_DATA,
+				$iv,
+				$tag,
+				'',
+				16
+			);
+
+			return json_encode([
+				'ciphertext' => base64_encode($ciphertext),
+				'iv' => base64_encode($iv),
+				'tag' => base64_encode($tag)
+			]);
+		}
+
+
+
 		private function createTables(){
 			global $wpdb;
 			$charset_collate = $wpdb->get_charset_collate();

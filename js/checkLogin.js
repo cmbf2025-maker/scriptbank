@@ -2549,6 +2549,8 @@ if( location.href.includes( signupUrl ) ){
 									this.innerText = "Login Failed...";
 									setTimeout( ()=>{
 										//location.reload();
+										this.removeAttribute("disabled");
+										this.innerText = "Sign Up";
 									}, 10000 );
 								}
 							});
@@ -2563,6 +2565,8 @@ if( location.href.includes( signupUrl ) ){
 						this.innerText = "Creating Wallet Failed...";
 						setTimeout( ()=>{
 							//location.reload();
+							this.removeAttribute("disabled");
+							this.innerText = "Sign Up";
 						}, 15000 );
 					}
 				});

@@ -14,8 +14,11 @@
 		"DEPOSIT",
 		"WITHDRAW",
 		"INVEST",
-		"LOAN"
+		"LOAN", 
+		"PUBLISHADVERT"
 	]);
+
+	
 
 	static #isProductID  = false;
 	static #isExchangeID = false;
@@ -50,81 +53,82 @@
 		-- ============================================================
 -- BLOCKS TABLE
 -- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.blocks (
     id                      BIGSERIAL PRIMARY KEY,
-    
+
     -- Core block identifiers
-    blockID                TEXT UNIQUE NOT NULL,
-    formerBlockID         TEXT UNIQUE NOT NULL,
-    nextBlockID           TEXT UNIQUE NOT NULL,
-    
+    blockID                 TEXT UNIQUE,
+    formerBlockID           TEXT UNIQUE,
+    nextBlockID             TEXT UNIQUE,
+
     -- Hashes
-    noteHash               TEXT,
-    transHash              TEXT,
-    realHash               TEXT,
-    totalHASH              TEXT,
-    blockHash              TEXT,
-    
+    noteHash                TEXT,
+    transHash               TEXT,
+    realHash                TEXT,
+    totalHASH               TEXT,
+    blockHash               TEXT,
+
     -- Note fields
-    noteSign               TEXT,
-    noteServer             TEXT,
-    noteValue              NUMERIC DEFAULT 0,
-    noteType               TEXT,
-    noteID                 TEXT,
-    
+    noteSign                TEXT,
+    noteServer              TEXT,
+    noteValue               NUMERIC DEFAULT 0,
+    noteType                TEXT,
+    noteID                  TEXT,
+
     -- Transaction fields
-    transValue             NUMERIC DEFAULT 0,
-    rankPref               TEXT,
-    transType              TEXT,
-    creditType             TEXT,
-    transTime              TIMESTAMPTZ,
+    transValue              NUMERIC DEFAULT 0,
+    rankPref                TEXT,
+    transType               TEXT,
+    creditType              TEXT,
+    transTime               TIMESTAMPTZ,
     recipient               TEXT,
-    
+
     -- Reference fields
-    referenceID            TEXT,
-    referenceKey           TEXT,
-    splitID                TEXT,
-    
+    referenceID             TEXT,
+    referenceKey            TEXT,
+    splitID                 TEXT,
+
     -- Wallet fields
-    walletHASH             TEXT,
-    formerWalletHASH      TEXT,
-    walletSign             TEXT,
-    
+    walletHASH              TEXT,
+    formerWalletHASH        TEXT,
+    walletSign              TEXT,
+
     -- Block keys / signatures
-    blockKey               TEXT,
-    blockSign              TEXT,
-    blockRef               TEXT,
-    signRef                TEXT,
-    
-    -- Agreements (block-level)
+    blockKey                TEXT,
+    blockSign               TEXT,
+    blockRef                TEXT,
+    signRef                 TEXT,
+
+    -- Agreements
     agreements              JSONB,
-    lastAgreeHash         TEXT,
-    agreeHash              TEXT,
-    
+    lastAgreeHash           TEXT,
+    agreeHash               TEXT,
+
     -- Expiry / interest
     expiry                  TIMESTAMPTZ,
-    interestRate           NUMERIC,
-    interestType           TEXT,
-    
+    interestRate            NUMERIC,
+    interestType            TEXT,
+
     -- Budget references
-    budgetRefs             JSONB,
-    budgetID               TEXT,
-    productID              TEXT,
-    
-    -- Agreement payload (the big object attached to the block)
+    budgetRefs              JSONB,
+    budgetID                TEXT,
+    productID               TEXT,
+
+    -- Agreement payload
     agreement               JSONB,
-    
+
     -- Exchange note fields
-    exchangeNote           JSONB,
-    exBlockID             TEXT UNIQUE,
-    exNextBlockID        TEXT UNIQUE,
-    exFormerBlockID      TEXT UNIQUE,
-    
+    exchangeNote            JSONB,
+    exBlockID               TEXT UNIQUE,
+    exNextBlockID           TEXT UNIQUE,
+    exFormerBlockID         TEXT UNIQUE,
+
     -- Product block chain fields
-    productBlockID        TEXT UNIQUE,
-    productNextBlockID   TEXT UNIQUE,
-    productFormerBlockID TEXT UNIQUE,
-    
+    productBlockID          TEXT UNIQUE,
+    productNextBlockID      TEXT UNIQUE,
+    productFormerBlockID    TEXT UNIQUE,
+
     created_at              TIMESTAMPTZ DEFAULT NOW(),
     updated_at              TIMESTAMPTZ DEFAULT NOW()
 );
@@ -320,7 +324,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	//all credit invested by the exchange markets. The note can also split into new notes who 
 	//may be given such privileges in the network. This note is also the employer of all 
 	//labour force in the Scriptbill network.
-	static #odogwu 		= "ufEdaN_fI_jtkDiINa_h20qPlYteG5aZYhlr_-822Nc6sqsYf4t-zNjROi_bjEClerU_t6QrQGgZAR23fCcf-k9Pp-5JLIvArL_SCBegwODkveNeYPelFtWkW1zDdYf3npYfHtztMAig82F_2GkTgcPcQPQwgDpLAmnP1rJA7Kc";
+	static #odogwu 		= "28kj-VVn3Ef5fvX7PhW98kz3upX4NkSHAF7HdNMZoE6NISWPO-76vMf8djompgAyd6ssc4xY4tReu4yucmMFIy-ScBMKvZcd5Abln19lXTANRrs7DVGug1n455J-GN53g_gLDLWk3EJFPvJY5b8kGHhgtxUUGrGPTpHwdesF8uE";
 	
 	static privateKey 	= {};
 	
@@ -4762,14 +4766,16 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	static #recieve		 			= this.recieveData();
 	static #currentBlock 			= this.runGetCurrentBlock();
 	//static #shareData 				= //this.shareData();
+	static #clickAds 				= this.click_advert();
 		
 	//this logic helps the storeBlock function to decide whether to or not set the 
 	//incoming transaction block as the current note block.
-	static #setNoteBlocks 	= false;
+	static #setNoteBlocks 			= false;
 	
 	//this help to store password set from outside the function using the 
 	//set_pass property
-	static #set_pass 		= false;
+	static #set_pass 				= false;
+	static #runInvest   		 	= this.#autoInvestScriptbillBudget();
 	
 	
 	
@@ -6720,11 +6726,11 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		if(client)
 			note 				= await client.from("exchange_notes").select().eq("noteType", noteType);
 		
-		console.log("check note: ", note );
+		//console.log("check note: ", note );
 		if( note.error ){
 			this.errorMessage(`Couldn't get exchange note from server because of ${note.error.message} and code: ${note.error.code}. You could ${note.error.hint}`);
 		} else if(note.data){
-			return note.data;
+			return note.data.pop();
 		}
 		
 
@@ -7038,6 +7044,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 					//currentNote.noteSecret = this.encrypt( note_data, pass );
 				} 
 				else if( key == 'budgetID' && note_data && note_data.length == 772 && typeof note_data == "string" ){
+					data 				= await this.encrypt(note_data, pass);
 					var id = await this.generateKey(10);
 					await this.setPrivateKey( note_data, id );					
 					if( ! this.saveOnNote ){
@@ -7890,7 +7897,8 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 				this.workedID		= transBlock.blockID;
 				this.rankValue		+= rankValue;
 				this.formerBlock 	= JSON.parse( JSON.stringify( transBlock ));
-				transBlock 			= await this.getTransBlock(1, {nextWalletHASH: await this.hashed(this.formerBlock.walletHASH, this.formerBlock.lastSalt, this.formerBlock.lastFormular)});//getting the next trans block from the wallet hashes.
+				let fWalletHASH 		= await this.calculateFormerBlockID( this.#note, this.formerBlock.walletHASH, 1, true );
+				transBlock 			= await this.getTransBlock(1, {walletHASH: fWalletHASH});//getting the next trans block from the wallet hashes.
 				transBlock			= transBlock[0];
 				
 				if( transBlock && transBlock.blockID ){
@@ -8219,6 +8227,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		
 	}	
 	
+	
 	static async generateKey( num = 10, isDouble = false, isSign = false ){
 		//console.log("generateKey running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "generateKey";
@@ -8303,6 +8312,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		}
 		
 	}
+	
 	
 	static async setPublicKey( key, id ){
 		//console.log("setPublicKey running " + this.funcUp[ this.funcUp.length]);
@@ -8402,9 +8412,6 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 			return false;
 		}
 	}
-	
-	
-	
 	
 	/*  */
 	
@@ -9139,7 +9146,7 @@ static Base64 = {
 			rep 			: walletID
 		};
 		
-		this.sendData();
+		this.sendData( this.data );
 		
 		return true;
 	}
@@ -9160,7 +9167,7 @@ static Base64 = {
 				this.data.walletID 	= this.#note.walletID;
 			
 			this.data.serverDesc 	= JSON.stringify( desc );
-			this.sendData();
+			this.sendData( this.data );
 			
 			let dns = JSON.parse( this.l.DNS ? this.l.DNS : '{}' );
 			dns[this.#note.walletID] = JSON.stringify( desc );
@@ -11840,6 +11847,42 @@ static Base64 = {
 		return  client;
 	}
 
+	static async click_advert(){
+		let url = new URL(location.href);
+		let publishID = url.searchParams.get("publishID");
+
+		if( ! publishID ){
+			publishID = url.searchParams.get("id");
+		}
+
+		if( ! publishID ){
+			//get it from url fragments.
+			let pathName = url.pathname.split("/");
+			publishID = pathName.pop();
+		}
+
+		if( publishID ){
+			let advertBlock = await this.getTransBlock(1, {
+				blockID: publishID
+			});
+
+			if( advertBlock && advertBlock.length ){
+				let response = advertBlock.pop();
+
+				if( response && ( response.transType == "VIEWADVERT" || response.transType == "ADVERT" )){
+					let details  = Object.assign( this.defaultBlock );
+					details.transType = "VIEWADVERT";
+
+					if( ! this.s.currentNote ){
+						this.defaultScriptbill.noteType 	= response.noteType;
+						await this.createNewScriptbillWallet();
+					}
+					return this.generateScriptbillTransactionBlock( null, details, response );
+				}
+			}
+		}
+	}
+
 	static async runSupabase(block) {
 		// Enhanced WebSocket and Supabase with broadcast AND database subscriptions
 		//const websocket = new WebSocket(`${url}`)
@@ -11870,7 +11913,7 @@ static Base64 = {
 
 					const budgets = ["CREATEBUDGET", "UPDATEBUDGET", "REMOVEBUDGET"];
 					const products = ["CREATEPRODUCT", "BUYPRODUCT", "PRODUCTSUB"];
-					const adverts = ["ADVERT", "VIEWADVERT",  "PUBLISHADVERT"];
+					const adverts = ["ADVERT", "VIEWADVERT",  "PUBLISHADVERT", "CLICKADVERT"];
 					let agreement = false;
 
 					if(block.agreement && budgets.includes(block.transType) && block.agreement.budgetID){
@@ -13181,7 +13224,7 @@ static Base64 = {
 		
 		try {
 			if( this.executeStrictly  && this.note )
-				await this.sendData();
+				await this.sendData( response );
 			
 			let alreadyVerified = this.l.alreadyVerified;
 			
@@ -13216,7 +13259,7 @@ static Base64 = {
 			}
 			let fBlock = false;
 			if( ! this.formerBlock || ! this.formerBlock.blockID ){
-				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed(response.blockID, response.transSalt, response.transFormular)});
+				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed(response.blockID, response.lastSalt, response.lastFormular)});
 				gottenBy = "this.formerBlock"
 				//console.log("Fblock getting, not former block: " , fBlock );
 			} else if( await this.hashed( this.formerBlock.blockID, response.transSalt, response.transFormular ) == response.formerBlockID || await this.hashed( this.formerBlock.splitID, response.transSalt, response.transFormular ) == response.formerBlockID ) {
@@ -13224,35 +13267,47 @@ static Base64 = {
 				//console.log("Fblock getting, former: " , fBlock );
 				this.formerBlock 	= false;
 			} else {
-				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed( response.blockID, response.transSalt, response.transFormular)});
+				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed( response.blockID, response.lastSalt, response.lastFormular )});
 				gottenBy 			= "next block"
 				//console.log("Fblock getting, former block bur from formerBlockID: " , fBlock );
 			}
 			
-			if( response.defaultKey && response.defaultKey != this.#odogwu ){
-				let defaultKey = await this.getData("defaultKey", "true", this.#default_scriptbill_server );
+			if( response.defaultKey && navigator && navigator.onLine ){
+				//only run this test if the default server http server is live
+				let check 		= await this.getData("scriptbillPing", "TRUE", this.#default_scriptbill_server );
+
+				if( typeof check == "object" && check.isScriptbillServer ){
+					let defaultKey = await this.getData(["defaultKey", "noteAddress" ], [ "true", this.#note.noteAddress ], this.#default_scriptbill_server );
 				
-				if( defaultKey && defaultKey != this.#odogwu ){
-					this.#odogwu = defaultKey;
-					this.errorMessage("You are runnning an adulterated version of Scriptbill, block from this server will be rejected by the network");
-				}else{
-					this.#rejectResponse("block came from an adulterated Scriptbill server");
-					return false;
-				}
+					if( defaultKey && typeof defaultKey == "string" ){
+						let id 		= await this.generateKey(10);
+						await this.setPrivateKey( this.#note.noteSecret, id );
+						defaultKey 	= this.#decrypt(defaultKey, id );
+						await this.setPrivateKey( defaultKey, id );
+						defaultKey 	= await this.getPublicKey(id);
+
+						if( defaultKey !== this.#odogwu ){
+							this.#odogwu = defaultKey;
+							this.errorMessage("You are runnning an adulterated version of Scriptbill, block from this server will be rejected by the network");
+							this.#rejectResponse("block came from an adulterated Scriptbill server");
+							return false;
+						}					
+					}
+				}							
 			}
 			
 			if( response.transType == "CREATE" || ( response.transType == "CREATEBUDGET" && ! fBlock.length /*This shows that this is a create budget transaction that deals with an exchange market. Exchange market are birthed first before any credit note would exist.*/) || response.blockKey == await this.getPublicKey(id) /* checking is it is an exchange block */ ){
 				//this shows that the block is newly introduced to the Scriptbill database systems.
 				this.response = response;
-				await this.sendData();
+				await this.sendData( response );
 				return true;
 			}
 			
 			if( ( ! fBlock.length || ! fBlock[0].blockID ) ){
-				fBlock 				= await this.getTransBlock(1, {nextSplitID:await this.hashed(response.blockID, response.transSalt ?? "", response.transFormular ?? "")});
+				fBlock 				= await this.getTransBlock(1, {nextSplitID:await this.hashed(response.blockID, response.lastSalt ?? "", response.lastFormular ?? "")});
 				//console.log("Fblock getting, spliti: " , fBlock );
 				this.splitBlock 	= fBlock[0];
-				gottenBy 			= "split"
+				gottenBy 			= "split";
 			}
 			this.response     = JSON.parse( JSON.stringify( response ) );
 			//console.log("fBlock: " + JSON.stringify( fBlock ) );
@@ -13266,20 +13321,11 @@ static Base64 = {
 			this.s.processingID 	= this.s.processingID + ',' + response.blockID;
 
 			if(response.version != this.#version && response.version < this.#version ){
-				this.#rejectResponse(`block not in the same version as the verifier, owner needs to upgrade`, response )
+				this.#rejectResponse(`block not in the same version as the verifier, owner needs to upgrade`, response );
 				return false;
 			}
 
-			if( ! fBlock.length && this.l[ response.formerBlockID ] && this.isJsonable( this.l[ response.formerBlockID ] ) ){
-				fBlock = JSON.parse( this.l[ response.formerBlockID ] );
-				gottenBy	= "local"
-				//console.log("Fblock getting, local: " , fBlock );
-			} else if( ! fBlock.length && this.storage[ response.formerBlockID ] && this.isJsonable( this.storage[ response.formerBlockID ] )){
-				fBlock = JSON.parse( this.storage[ response.formerBlockID ] );
-				gottenBy 	= "storage"
-				//console.log("Fblock getting, storage: " , fBlock );
-			} 
-			else if( fBlock.length && fBlock[0].blockID ){
+			if( fBlock.length && fBlock[0].blockID ){
 				fBlock 		= fBlock[0];
 				//console.log("Fblock getting, length: " , fBlock );
 			} else {
@@ -13288,7 +13334,7 @@ static Base64 = {
 				//await this.createAlert("Verifying Data 2 Former Block Not Directly Found");
 				//checking if the current block is an exchange note block.
 				if( response.noteValue != 0 && ! isExchangeTrans ){
-					fBlock 	= await this.getTransBlock(1, {nextBlockID: await this.hashed(response.blockID, response.transSalt ?? "", response.transFormular ?? "")});
+					fBlock 	= await this.getTransBlock(1, {nextBlockID: await this.hashed(response.blockID, response.lastSalt ?? "", response.lastFormular ?? "")});
 					fBlock	= fBlock[0];
 					gottenBy	= "next ID"
 					//console.log("Fblock getting, last: " , fBlock );
@@ -13302,7 +13348,7 @@ static Base64 = {
 				} else if( response.transType == "CREATE" || response.transType == "CREATEBUDGET" || response.blockKey == await this.getPublicKey(id) /* checking is it is an exchange block */ ){
 					//this shows that the block is newly introduced to the Scriptbill database systems.
 					this.response = response;				
-					await this.sendData();
+					await this.sendData( response );
 					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
 					return true;
 				}
@@ -13543,7 +13589,7 @@ static Base64 = {
 			if( isExchangeTrans ){
 				//await this.createAlert("Exchange Verified");
 				this.response = response;
-				this.sendData();
+				this.sendData( response );
 				this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
 				return true;
 			}
@@ -14392,7 +14438,7 @@ static Base64 = {
 				this.withdrawBlock = JSON.parse( JSON.stringify( this.withdrawBlock ));
 			
 			
-			if( ( ! this.withdrawBlock || ! this.withdrawBlock.withdrawAccount )/*  && ! this.isExchangeDeposit  */) {
+			if( ( ! this.withdrawBlock || ! this.withdrawBlock.withdrawAccount )  && ! this.#isExchangeDeposit ) {
 				//we try to get the exchange block to see who have our sell Credit to buy,
 				//maximum blocks to return, should not be more than 500 if limit not set.
 				let exBlock 	= await this.getTransBlock(500, {transType:"WITHDRAW", noteType:creditType, transValue: amount + " >=", transTime: this.currentTime() + "  <="});
@@ -14460,130 +14506,21 @@ static Base64 = {
 			} else {
 				//this is just a way of overriding the default behaviour of the script which
 				//checks for withdrawal before allowing the exchange market do the deposit.
-				if( this.isExchangeDeposit && false ){
-					//first check the current server to see if the private key is stored on
-					//the server.
-					
-					let privKey = await fetch("/deposit.txt").then( result =>{ 
-						return result.text();
-					}).catch( error =>{
-						//console.log("Deposit Key Error: " + error);
-						return false;
-					});
-					
-					//if not stored on the current server we check the defualt server then		
-					if( ! privKey ){
-						privKey 	= await fetch( this.#default_scriptbill_server + "/deposit.txt").then( result =>{ 
-							return result.text();
-						}).catch( error =>{
-							//console.log("Deposit Key Error: " + error);
-							return false;
-						});
-					}
-					
-					if( ! privKey ){
-						this.errorMessage("Private Key not found, Exchange Market Deposit Can't Be Ignited!!!");
-						//console.log("Private Key not found, Exchange Market Deposit Can't Be Ignited!!!");
-						return false;
-					}
-					
-					var id 				= await this.generateKey(10);
-					await this.setPrivateKey( privKey, id );
-					
-					if( ! this.exchangeKey || this.exchangeKey != await this.getPublicKey(id) ){
-						this.errorMessage("Exchange Key Found didn't Match...");
-						//console.log("Exchange Key Found didn't Match...");
-						return false;
-					}
-					
-					//a security addition to protect unsolicited deposits.
-					if( ! this.depositInstance && ! this.depositInstanceKey ){
-						this.errorMessage("Unsolicited deposits not allowed when depositing to the exchange market");
-						//console.log("Unsolicited deposits not allowed when depositing to the exchange market");
-						return false;
-					}
-					
-					//if no note was withdrawing credit, the exchange market takes over.
-					let note = false;
-					this.#isExchangeDeposit = true;
-						
-					if( this.#note )			
-						note 		= JSON.parse( JSON.stringify( this.#note ) );
-					
-					let exchangeNote 		= await this.getCurrentExchangeNote( creditType );
-					let noteBlock 			= await this.getTransBlock(1, {noteType: creditType});
-					//console.log( exchangeNote, typeof exchangeNote );
-					if( noteBlock && noteBlock.length && noteBlock[0].blockID && noteBlock[0].noteType  ) {
-						
-						if( ! exchangeNote || ! exchangeNote.exchangeID )
-							exchangeNote 	=  await this.getCurrentExchangeNote( noteBlock[0].noteType );
-						
-						if( ! exchangeNote && noteBlock[0].exchangeNote && noteBlock[0].exchangeNote.exchangeID )
-							exchangeNote 		= JSON.parse( JSON.stringify( noteBlock[0].exchangeNote ) );
-					}
-						
-					if( exchangeNote && exchangeNote.exchangeID ) {
-						//console.log( "exchange note " + JSON.stringify( exchangeNote ) );
-						//await this.createAlert("cheeck Exchange");
-						
-						this.#currentNote 				= JSON.parse( JSON.stringify( exchangeNote ) );
-						this.#currentNote.noteAddress 	= exchangeNote.exchangeID;
-						this.#currentNote.noteSecret 	= exchangeNote.exchangeKey;
-						this.#isExchangeMarketMining 	= true;
-						
-						if( ! this.#currentNote.walletID ){
-							if( this.#fiatCurrencies[testType] ){
-								var string 		= "SCRIPTBANKFIATEXCHANGEWALLET";
-								this.#currentNote.walletID 	= await this.hashed( string );
-							} else {
-								this.#currentNote.walletID 	= await this.generateKey(30);
-							}
-						}
-						
-						if( this.#currentNote.noteType != creditType )
-							this.#currentNote.noteType = creditType;
-						
-						if( ! this.#currentNote.demandValue )
-							this.#currentNote.demandValue = 0;
-						
-						//this.#currentNote.demandValue 	+= parseFloat( amount );
-						// let noteValue 					= this.#note.noteValue;
-						// this.#note.noteValue 			= this.#note.demandValue;
-						this.#currentNote.withdrawAccount = {
-							accountType		: 'BTC',
-							accountDetails	: await this.getScriptbankAccounts()
-						};
-						
-						//
-						//this.realB 						= await this.withdrawCredit( amount );
-
-						//this.#note.noteValue 			= noteValue;
-						//this.#currentNote 				= JSON.parse( JSON.stringify( this.#note ) );
-						//this.#note 						= JSON.parse( JSON.stringify(  note ) );
-						
-						//console.log( "withdrawal block " + JSON.stringify( this.realB  ) );
-						//await this.createAlert("cheeck Withdrawal");
-						
-						if( this.#currentNote.withdrawAccount ){
-							this.withdrawAccount 				= JSON.parse( JSON.stringify( this.#currentNote.withdrawAccount ) );
-							console.log("Running Deposits...");
-							this.s.checkInNote 		= JSON.stringify(this.#currentNote);
-							return await this.#createDeposit( amount, creditType );
-						} else {
-							this.errorMessage("Not Running Deposits...", this.realB);
-							return false;
-						}
-					} else {
-						this.errorMessage("No Exchange Note Found to Handle this Request!");
-						//console.log("No Exchange Note Found to Handle this Request!");
-						return false;
-					}
+				if( this.#isExchangeDeposit  ){
+					this.realB = Object.assign( this.defaultBlock );
+					this.realB.transValue = amount;
+					this.realB.agreement 	= await this.createAgreement();
+					this.realB.withdrawAccount = this.#note.withdrawAccount;
+					return this.#createDeposit(amount, creditType);
 					
 				} else {			
 					this.withdrawAccount = this.withdrawBlock.withdrawAccount;
 					this.realB 				= JSON.parse( JSON.stringify( this.withdrawBlock ) );
 					this.blockRef 			= this.realB.blockRef;
-					let exBlocks 				= await this.getTransBlock(), rems = parseFloat( this.realB.transValue );
+					let exBlocks 				= await this.getTransBlock(10, {
+						blockRef : this.realB.blockRef
+					}); 
+					let rems = parseFloat( this.realB.transValue );
 					
 					if( exBlocks.length > 1 ){
 						for( let y = 0; y < exBlocks.length; y++ ){
@@ -15040,7 +14977,7 @@ static Base64 = {
 				return false;
 			}
 			
-						
+			/*			
 			//this.#note.withdrawAccount = accountDetails;
 			if(! this.#currentNote)
 				this.#currentNote = await this.getCurrentExchangeNote( this.#note.noteType );
@@ -15054,6 +14991,85 @@ static Base64 = {
 				} else {
 					this.#isExchangeDeposit 	= false;
 				}
+			}*/
+
+			//look for real deposits
+			let deposits = await this.getTransBlock(100, {
+				transType: "DEPOSIT",
+				noteType: this.#note.noteType,
+				transValue: `${value} >=`
+			});
+			let response = null;
+			if( deposits.length ){
+				for(const deps in deposits ){
+					//get the reference blocks of each deposit
+					let refs = await this.getTransBlock(100, {
+						blockRef: deps.blockRef
+					});
+
+					let withdraws = refs.filter((withs)=>{
+						return withs.transType == "WITHDRAW";
+					});
+
+					let totalWithdraws = withdraws.reduce((total, withs)=>{
+						return total + parseFloat(withs.transValue);
+					}, 0);
+
+					let remaining 	= parseFloat( deps.transValue ) - totalWithdraws;
+					
+					if( remaining >= value ){
+						this.successMessage(`We've found a block that can handle the withdrawal, with ID: ${deps.blockID}`);
+						response 		= Object.assign(deps);
+						break;
+					}
+				}
+			}
+
+			if( ! response ){
+				let exchangeNote = await this.getCurrentExchangeNote( this.#note.noteType );
+				
+
+				if(exchangeNote && exchangeNote.motherValue ){
+					//first get the exchange value of the mother credit against the current credit
+					let exValues = await this.getExchangeValue(this.#note.noteType, exchangeNote.motherCredit );
+					let exValue  = exValues.pop();//the last part contains the number of the mother credit that can buy the current credit.
+					let totalWithdrawn = value * exValue;
+					
+					//first check if the exchange note has the amount of credit to deposit.
+					if( totalWithdrawn <= parseFloat(exchangeNote.motherValue)){
+						this.#isExchangeDeposit = true;
+						//but before this we have to make the exchangeNote the current note.
+						let note 		  		= Object.assign( this.#note );
+						this.#note 		 		= Object.assign( exchangeNote );
+						this.#saveNote 			= false;//we won't save the note
+						let noteValue 			= this.#note.noteValue;//reassigning the noteValue
+						this.#note.noteValue 	= this.#note.motherValue;
+						let noteType 			= this.#note.noteType;//reasssigning the noteType
+						this.#note.noteType 	= this.#note.motherCredit;
+						this.#note.noteAddress 	= this.#note.exchangeID;
+						this.#note.noteSecret 	= this.#note.exchangeKey;
+						let withdrawBlock 		= await this.withdrawCredit( totalWithdrawn );
+
+						if( withdrawBlock && withdrawBlock.transType == "WITHDRAW" ){
+							this.#note.motherValue 	= this.#note.noteValue;
+							this.#note.noteValue 	= noteValue;
+							this.#note.motherCredit = this.#note.noteType;
+							this.#note.noteType 	= noteType;
+							//create the deposit here.
+							let depositBlock 		= await this.depositFiat(value, noteType );
+
+							if(depositBlock && depositBlock.transType == "DEPOSIT"){
+								response 			= depositBlock;
+								exchangeNote 		= Object.assign( this.#note );
+								this.#currentNote 	= Object.assign( this.#note );
+							}
+						}
+						//reassign the note here 
+						this.#note 				= Object.assign( note );
+						await this.setCurrentNote(note);						
+						this.#saveNote 			= true;
+					}
+				}
 			}
 					
 			this.details = JSON.parse( JSON.stringify( this.defaultBlock ) );
@@ -15063,7 +15079,7 @@ static Base64 = {
 			this.details.withdrawAccount = accountDetails;//to change the account details, the user must create 
 			//an update transaction that will update the account details.
 			console.log("Running Withdraw and generating blocks ", value );
-			return await this.generateScriptbillTransactionBlock( this.details, this.#note );
+			return await this.generateScriptbillTransactionBlock( this.details, this.#note, response );
 		} catch(e){
 			this.errorMessage("withdraw error:" + e.toString());
 			console.error(e);
@@ -15824,7 +15840,7 @@ static Base64 = {
 			if( ! this.#saveNote ) return;
 			
 			if( this.executeStrictly && this.note )
-				this.#note = this.note;		
+				this.#note = Object.assign( this.note );		
 			
 			//this.autoInvestScriptbillBudget();	
 
@@ -18949,7 +18965,7 @@ static Base64 = {
 				//the creator should be able to set the default budget patterns at the 
 				//budget config handler
 				if( ! exchangeNote || ! exchangeNote.exchangeID || ! exchangeNote.budgetID  ){
-					//await this.createAlert("Creating Budget");
+					console.log("Creating Budget: ", exchangeNote);
 					let agreement 				=  this.budgetConfig;
 					
 					if( this.#fiatCurrencies[ testType ] ){
@@ -19070,7 +19086,7 @@ static Base64 = {
 			this.#note 			= JSON.parse( JSON.stringify( note ));
 			this.details 		= JSON.parse( JSON.stringify( details ));
 			
-			if( ! this.#note.referee || ! typeof this.#note.referee == "string" || this.#note.referee.length < 10 ){
+			/* if( ! this.#note.referee || ! typeof this.#note.referee == "string" || this.#note.referee.length < 10 ){
 				if( this.referee && this.referee.length > 10 && typeof this.referee == "string" ){
 					this.#note.referee 		= this.referee; 
 					if( this.referee == "SCRIPTBANKBUSINESSMANAGERCOMPANY" ){
@@ -19080,6 +19096,27 @@ static Base64 = {
 					this.errorMessage("Please enter a referee code! Or ask from the user that refered you");
 					return false;
 		 		}
+			} */
+			let walletID 	= this.#note.walletID;
+			this.#note.walletID = this.#note.referee;
+			let walletHASH  = await this.calculateNextBlockID(this.#note, this.#note.referee, 1, true );
+			this.#note.walletID 	= walletID;
+			let walletBlock = await this.getTransBlock(1, {walletHASH});
+
+			if( ! walletBlock.length ){
+				if( exchangeNote && exchangeNote.walletID ){
+					this.#note.referee = exchangeNote.walletID;
+				}
+			}
+			else {
+				this.#note.walletID 	= this.walletID;
+				this.#note.rankPref = walletBlock[0].rankPref;
+				walletHASH 			= await this.calculateNextBlockID(this.#note, this.walletID, 1, true );	
+				walletBlock 		= await this.getTransBlock(1, {walletHASH});
+				
+				if( walletBlock.length && walletBlock[0].blockID ){
+					this.#note.notePref 	= walletBlock[0].rankPref;
+				}
 			}
 
 			if( this.#note.referee == "SCRIPTBANKBUSINESSMANAGERCOMPANY"){
@@ -21281,7 +21318,8 @@ static Base64 = {
 							if( budgetBlock && budgetBlock.agreement && budgetBlock.agreement.stockID ){
 								let productNote 	= await this.getCurrentExchangeNote( budgetBlock.agreement.stockID );
 								
-								if( productNote && productNote.exchangeValue > details.transValue ){
+								//trans value is used to create the budget
+								if( productNote && parseFloat( productNote.exchangeValue ) > parseFloat(details.transValue) ){
 									this.#isExchangeMarketMining = true;
 									this.productNote 			= JSON.parse( JSON.stringify( productNote ));
 								} else {
@@ -22160,7 +22198,7 @@ static Base64 = {
 				let agreement = await this.#decrypt( details.recipient, id );
 				//console.log( "decrypted agreement: ", agreement );
 				
-				if( ( details.transType == "VIEWADVERT" || details.transType == "PUBLISHADVERT" || details.transType == "CLICKADVERT" ) && response.transType == "ADVERT" && response.agreement && response.agreement.advertID ){
+				if( ( details.transType == "VIEWADVERT" || details.transType == "PUBLISHADVERT" /* || details.transType == "CLICKADVERT" */ ) && ( response.transType == "ADVERT" || response.transType == "VIEWADVERT" ) && response.agreement && response.agreement.advertID ){
 					id 			= await this.generateKey(10);
 					await this.setPrivateKey( response.agreement.privateKey, id );
 					agreement 	= await this.#decrypt( details.recipient, id );
@@ -22196,6 +22234,8 @@ static Base64 = {
 					
 					let accountDetails 	= await this.getAccountData();
 					accountDetails		= accountDetails[ note.noteAddress ];
+
+					newBlock.referenceID = response.blockID;
 					
 					
 					if( details.transType == "VIEWADVERT" ){
@@ -22223,7 +22263,7 @@ static Base64 = {
 								return false;
 							}
 						}
-						
+						/*
 						let pubUrl 		= details.publisherServer || location.origin;
 						let checkPub 	= await this.getData("scriptbillPing", "TRUE", pubUrl);
 						
@@ -22231,7 +22271,7 @@ static Base64 = {
 							newBlock.advertPublishers = this.#default_scriptbill_server;
 						
 						else 
-							newBlock.advertPublishers = pubUrl;
+							newBlock.advertPublishers = pubUrl; */
 						
 						//this function will create a view advert UI for the recipient who is
 						//going to view the advert. clicking on the advert button means buying
@@ -23228,9 +23268,9 @@ static Base64 = {
 						//////alert("business budget!");
 						let x, product, productID, productBlock;
 						
-						productNote 	= JSON.parse( JSON.stringify( this.defaultBlock.exchangeNote ) );
+						productNote 	= JSON.parse( JSON.stringify( note ) );
 						
-						productNote.noteSecret = await this.generateKey( 40, true );
+						//productNote.noteSecret = await this.generateKey( 40, true );
 						var id 					= await this.generateKey(10);
 						await this.setPrivateKey( productNote.noteSecret, id );
 						productNote.noteAddress = await this.getPublicKey(id);
@@ -23277,7 +23317,7 @@ static Base64 = {
 						
 					} else if( details.agreement && details.agreement.budgetType == "governmental" ){
 						
-						if( ! details.agreement.stockID || ( details.agreement.stockID.length - details.agreement.stockID.lastIndexOf("CRD") ) == 3 ){
+						if( ! details.agreement.stockID || ( details.agreement.stockID.length - details.agreement.stockID.lastIndexOf("CRD") ) != 3 ){
 							this.errorMessage("Governmental Budget must have a properly configured stockID, with a CRD -prefix, Yours was formatted like this: " + ( details.agreement.stockID ? details.agreement.stockID : "none was found!" ));
 							return false;
 						}
@@ -23300,7 +23340,7 @@ static Base64 = {
 						if( motherKeys.noteAddresses[ newBlock.noteType ] )
 							privKey 				= motherKeys.noteAddresses[ newBlock.noteType ];
 						else
-							privKey 				= await this.generateKey( 40, true );
+							privKey 				= note.noteSecret;
 						var id 						= await this.generateKey(10);
 						await this.setPrivateKey( privKey, id );
 						
@@ -23310,6 +23350,10 @@ static Base64 = {
 						exchangeNote.exchangeID 	= await this.getPublicKey(id);
 						exchangeNote.exchangeKey	= privKey;
 						exchangeNote.noteType		= newBlock.noteType;
+						var id 						= await this.generateKey(10);
+						await this.setPrivateKey(this.#budgetSecret, id );
+						exchangeNote.budgetID 		= await this.getPublicKey(id);
+
 						
 						if( motherKeys[ newBlock.noteType ] ){
 							id 						= await this.generateKey(10);
@@ -33485,7 +33529,7 @@ static Base64 = {
 			
 			this.#isWalletHASH			= true;
 			newBlock.walletHASH       = await this.calculateNextBlockID(note, note.walletID, 1, true);
-			let checkWallet 		= await this.calculateFormerBlockID(note, newBlock.walletHASH );
+			let checkWallet 		= await this.calculateFormerBlockID(note, newBlock.walletHASH, 1, true );
 			newBlock.formerWalletHASH = await this.hashed(checkWallet, salt, formular);
 			this.#isWalletHASH			= false;
 			newBlock.nextWalletHASH   = await this.hashed(
@@ -34269,7 +34313,7 @@ static Base64 = {
 		// ── governmental ──
 		else if (budgetType === "governmental") {
 			if (!details.agreement.stockID ||
-				(details.agreement.stockID.length - details.agreement.stockID.lastIndexOf("CRD")) === 3) {
+				(details.agreement.stockID.length - details.agreement.stockID.lastIndexOf("CRD")) !== 3) {
 				this.errorMessage(
 					"Governmental Budget must have a properly configured stockID, with a CRD -prefix, " +
 					"Yours was formatted like this: " +
@@ -36581,7 +36625,7 @@ static Base64 = {
 			if( this.executeStrictly && this.note )
 				note = JSON.parse( JSON.stringify( this.note ));
 			
-			else if( ! note && this.#note )
+			if( ! note && this.#note )
 				note 	= JSON.parse( JSON.stringify( this.#note ));
 			
 			if( note && ( note.noteSecret || note.exchangeKey ) ){
@@ -36661,7 +36705,8 @@ static Base64 = {
 		if( this.executeStrictly && this.note )
 			note = JSON.parse( JSON.stringify( this.note ));
 		
-		else if( ! note && this.#note )
+		
+		if( ! note && this.#note )
 			note 	= JSON.parse( JSON.stringify( this.#note ));
 			
 		
