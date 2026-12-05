@@ -1,0 +1,185 @@
+# Scriptbill: what the script does and its security problems
+
+## What it does
+
+`scriptbill.js` is one very large static JavaScript class. It runs in the browser and implements a home-built digital-credit and banking system called "Scriptbill" / Scriptbank. Its main parts:
+
+- **Notes (wallets).** A "note" is a JSON object holding a balance (`noteValue`), a credit type (e.g. `NGNCRD`, `SBCRD`) and a set of keys: `noteSecret`, `blockKey`, budget keys, profit keys and agreement keys. Notes are encrypted with a password and downloaded to the user as a binary-encoded `.script` file.
+- **Blocks (transactions).** Every action creates a signed "block" linked to the previous one by hashed block IDs, wallet hashes, a salt and a "formular." There are more than 60 transaction types: SEND/RECIEVE, DEPOSIT/WITHDRAW, LOAN/INTERESTPAY, SPLIT/MERGE, EXCHANGE, and AGREEMENT* types.
+- **Higher-level products.**
+  - Exchange markets: one per currency, with supply, demand and "mother" value.
+  - Business, governmental and personal budgets.
+  - Products and subscriptions, plus multi-hop profit-sharing between buyers.
+  - Stocks (`STK` notes) and bonds (`BND` notes), with dividend and interest payments.
+  - Adverts that pay viewers and publishers.
+  - A 55-level "CMBF" rank system that sets your credit limit.
+- **Storage and sync.**
+  - Local: localStorage, sessionStorage, the Origin Private File System and IndexedDB.
+  - Remote: Supabase tables plus Realtime broadcast channels, a Web Worker (`share.js`), Chrome-extension messaging and some WebRTC code.
+  - A Node `startWebSocketServer` that imitates a Supabase REST, auth and realtime server.
+- **Verification.** Every client checks incoming blocks in `verifyData`, and some clients add "witness" signatures.
+- **A refactor in progress.** The giant legacy `generateScriptbillTransactionBlock` is being split into a handler registry (`#txRegistry_`, `#txPrepare`/`#txDispatch`/`#txFinalize`/`#txCommit`). A `verifyFingerprint` harness compares the old and new outputs.
+
+## The core problem
+
+The whole ledger is client-authoritative. Balances, exchange-market values, loan eligibility, ranks and verification are all computed and stored by code running in the user's own browser. The shared database accepts writes from anyone.
+
+Anyone who edits the JS, calls the class from the console, or writes directly to Supabase can create value. Most findings below are symptoms of this. Patching them one by one won't make the system safe without a trusted authority or real consensus mechanism that validates state transitions server-side.
+
+## Critical findings
+
+### 1. Private keys are published in public blocks and tables
+
+- **Exchange-market private keys in every block.**
+  - `defaultBlock.exchangeNote.exchangeKey` is hardcoded in the file.
+  - Every block carries `exchangeNote` including its `exchangeKey`, and the code treats `exchangeKey` as the exchange note's `noteSecret`.
+  - `buildExchangeNotePayload` writes `exchangeKey` into the `exchange_notes` table.
+  - Anyone can therefore act as any exchange market.
+- **Your own note secret, in the legacy CREATEBUDGET (business) path.** The code does `productNote = JSON.parse(JSON.stringify(note))`, which copies the user's `noteSecret`, agreements and profit keys into `block.productNote`, a public block. It then sets `exchangeKey = noteSecret`.
+- **`mothers.json`.** `#generateMotherKeys` fetches `/mothers.json`, which contains the private keys and budget secrets for every fiat exchange market, from a public URL. If the file is missing it generates the keys and downloads them.
+- **Agreement keys in WITHDRAW blocks.** In mining mode, WITHDRAW sets `exchangeNote.agreement = agreement.privateKey`. AGREEMENTSIGN then trusts `response.exchangeNote.agreement` as a signing key, but anyone can read it.
+- **A transaction key sent to the server.** `resolveRemoteData(['transID','transKey',...])` posts a freshly generated private key to the exchange server.
+
+### 2. Symmetric encryption done with *public* keys
+
+Many paths call `this.encrypt(data, publicKey)`, which runs AES with the public key as the password. Anyone holding the public key can decrypt the result. Affected paths include:
+
+- the non-171-character recipient fallback in sends and in AGREEMENTREQUEST;
+- `#txHandleSoldStock`/`SoldBond`, which encrypt the business `budgetKey` "for the buyer" this way, so anyone can decrypt them and get the budgetKey;
+- ADVERT, DEPOSIT, Vote/Business/Suggest handlers, `#rejectResponse`, and the `rankCode` encrypted with `walletRank`.
+
+The intended recipient decrypts with `#decrypt`, which uses `hashed(privateKey)` as the key. So these messages are both readable by anyone and often unreadable by the real recipient.
+
+### 3. Predictable "random" keys
+
+`generateKey(n)` without `isDouble` returns `SHA512(Date.now())`. That value is fully predictable from a millisecond timestamp, and repeated calls in the same millisecond return the same output. It is used for:
+
+- the AES session key inside `#encrypt`, which undermines the RSA hybrid encryption;
+- agreement IDs, `signRef`, `walletID`, `noteKey`, `walletRank` (the rank encryption key) and transaction keys;
+- the auto-generated note password ("Note was saved with an autogenerated password").
+
+The RSA keys themselves are 1024-bit, which is below current standards. Use `crypto.getRandomValues` and RSA-OAEP with 2048+ bits, or ECDH.
+
+### 4. Private state is fully exposed to any page script
+
+- `static privateKey = {}` is a public object that keeps every private key ever set, keyed by ID, and is never cleared.
+- `Scriptbill.getCurrentNote()`, described as a "debugging function," returns the decrypted note including `noteSecret`.
+- The `__testSetNote`/`__testGetNote`/`__testSetBudgetSecret`/`__testSetMigrated`… hooks ship in production and let anyone read and write the `#private` fields.
+- `this.s.noteSecret = note.noteSecret` in CREATE and `this.s.depositKey = privKey` store plaintext secrets in sessionStorage.
+
+Combined with the XSS below, any injected script takes everything.
+
+### 5. Plaintext password storage
+
+- `this.l.user_pass = userInput` stores the raw password in localStorage permanently.
+- `this.s[MD5(noteSecret)] = this.#password` also stores it.
+
+This defeats the encryption of the stored note. The password hash itself is `SHA256(MD5(SHA1(pw)) + pw)`: fast and unsalted, so downloaded `.script` files can be brute-forced offline.
+
+### 6. The "odogwu" master override
+
+- `#odogwu` is hardcoded in the source and also published in every block as `defaultKey`.
+- The privileged bypass flag is `this[this.#odogwu]`, a public property. Anyone can run `Scriptbill["28kj-VVn3…"] = true` and skip, for example, the SPLIT value check (minting) and the AGREEMENTSIGN server verification.
+- The `chrome.runtime.onMessage` handler for `createRequest` sets this flag in response to any message.
+- `verifyData` overwrites `#odogwu` with whatever `defaultKey` the server returns, so the server (or anyone impersonating it) controls the master key.
+
+### 7. Database open to the world
+
+- The schema sets `CREATE POLICY ... FOR ALL USING (true) WITH CHECK (true)` on every table.
+- The Supabase anon keys are hardcoded in `createClient` and `getNoteServers`.
+- Anyone can therefore insert, alter or delete blocks, budgets, agreements and exchange notes.
+- `getCurrentExchangeNote` trusts the last row of `exchange_notes`, so an attacker can repoint markets, values or `noteServer`.
+
+### 8. Verification fails open
+
+Problems in `verifyData`:
+
+- **Blocks are marked verified before checking.** It pushes the block ID into `alreadyVerified` (in localStorage) before verifying. Resubmitting a rejected block returns `true`.
+- **Missing former block is accepted.** The "No Former Block Found" branch calls `#rejectResponse` and then `return true`.
+- **Some blocks skip checks entirely.**
+  - Any CREATE or CREATEBUDGET block is accepted.
+  - So is any block whose `blockKey` matches the public key of the (public) exchange key.
+  - `isExchangeTrans` comes from local flags.
+- **Hash checks are disabled.** The totalHASH, agreement-hash and real-hash checks are commented out.
+- **Unawaited promises.** `! this.Verify(...)` without `await` in the INVEST/business path is always truthy, so the check never fails. `if(! await this.getPublicKey(id,true) != agreement.senderKey)` is a logic error. In `payInterest` only one of the sender and receiver signatures needs to verify.
+- **Attacker-supplied lookups.** The former block is found using the salt and formular taken from the incoming block itself.
+- **Race conditions.** Static globals like `this.formerBlock`, `this.blockID` and `this.transType` are used as implicit parameters across concurrent async calls, so verification can check against the wrong block.
+
+### 9. Fake deposits
+
+DEPOSIT verification fetches `agreement.depositServer + depositInstanceKey`, both taken from the block, and accepts `{data:{transaction_status:"success"}}`. An attacker points it at their own server and mints credit. This also makes every client fetch attacker-chosen URLs.
+
+### 10. Negative and invalid amounts
+
+Handlers rarely reject `transValue < 0` or `NaN`. For example, `SEND:simple` checks only `transValue <= noteValue`, and `noteValue -= -X` *increases* the balance. The arithmetic stays internally consistent, so verification passes. `recieveAutoExecute` deliberately uses negative values. All money is stored as floats.
+
+### 11. Cross-site scripting
+
+- `createAlert`, `createConfirm` and `createPrompt` use `innerHTML`.
+- They are fed with server or peer data, including:
+  - `dat.code` in `runShareData`;
+  - the `splitted_note` broadcast's `text` and `from`;
+  - agreement fields in the receive confirmation.
+- Anyone who can broadcast on a channel (see #7) can run script in victims' pages and steal keys (see #4).
+
+## High-severity findings
+
+- **Secrets used as channel names.** `subscribeChannels` subscribes to Realtime channels named after `noteProducts` and `profitKeys`, which are *private keys*. This sends them to Supabase and anyone observing channel names. Presence tracking also leaks when wallets are online.
+- **Untrusted broadcasts are accepted as state.**
+  - `exchange_broadcast`: any message with a newer `transTime` replaces the cached exchange note.
+  - `splitted_note` prompts the user for a password in response to an unauthenticated broadcast, which makes phishing easy.
+  - Every broadcast or DB change triggers `recieveNewBlock` and automatic RECEIVE generation, which can be abused for spam or denial of service.
+- **Referral field leaks keys.** `#txHandleRecieve` and `#txFinalize` encrypt `{loanValue, privateKey}` with `note.referee`/`referer` (wallet IDs used as referral codes) as the key. Anyone with the code gets the blockRef private key and can forge receives.
+- **Credit and loans computed client-side.**
+  - `calculateLoanEligibility`, the BUYPRODUCT auto-loan, rank and `credit_level` all read localStorage `accountData`, which the user can edit.
+  - `getAccountData` also sends emails and phone numbers base64-encoded in GET query strings on every call.
+- **Advert drive-bys.**
+  - `click_advert` runs on load: it reads `publishID` from the URL and auto-generates VIEWADVERT, creating a wallet if needed.
+  - `viewAdvert` loads attacker-supplied iframe, image and video URLs next to a one-click "Buy Product" button, which invites phishing and clickjacking.
+- **Financial actions run on page load.** Static initialisers start `payInterest`, `monitorScriptbillBudget`, `__runInvest`, `splitNote`, `shareExchange`, `recieveData` and others as soon as the class loads, with no user consent.
+- **Weak login limiter.** The wrong-password counter lives in localStorage, so it resets trivially, and it only runs when `alertDetails` is on.
+- **Third-party hosting.** The `rf.gd` free hosts in the server list and the unauthenticated `share.js` worker are supply-chain risks.
+
+## The Node server (`startWebSocketServer`)
+
+- **SQL injection.**
+  - Table names, column names in `buildWhere`, `order` and the embed/select columns are all interpolated straight into SQL.
+  - Only the values are parameterised.
+- **No authorization.** `authMiddleware` sets `req.role`, but nothing ever checks it.
+  - Anonymous users get full CRUD on every table.
+  - PATCH or DELETE with no filter updates or deletes every row.
+- **Weak auth defaults.** `jwt_secret` defaults to `""`, and signup and login have no rate limiting.
+- **Broken WebSocket handling.** The WebSocket listens on port 443 without TLS. The `broadcast` case uses an undefined `channels`, and `#cleanupClientFromTopic` uses an undefined `ws`.
+
+## Broken code that weakens security
+
+- **Unawaited encryption.** `encrypt`/`decrypt` are now `async`, but many callers don't `await` them: `#getPassword`, `init`, `#getNote`, `checkReferers`, `rankCode`, many `recipient =` assignments.
+  - Data gets stored as Promises.
+  - Comparisons such as `person.password == password` behave unpredictably.
+  - Logins can silently fail.
+- **Handlers that crash.**
+  - `#txHandleAgreementRequest` uses `building` before declaring it and writes `building__privateKey`, a typo for an undeclared variable.
+  - `#txHandleInterestPay` uses an undefined `exchangeAgreementKey`.
+  - The BUYPRODUCT credit path references `building` before it exists.
+  - `rtcPendingFindByOfferID` calls `rtcPendingMap()` without `this`.
+  - `#generateMotherKeys` assigns an undeclared `formerBlock`.
+
+  These throw, and many failures fall back to the legacy path.
+- **Feature detection always fails.** `Object.hasOwn("onMessage")` is called with one argument, so the extension path never activates as intended.
+- **Out-of-range account selection.** `Math.round(Math.random() * arr.length)` can index past the end of the Scriptbank Bitcoin address list and return `undefined`.
+
+## Recommendations, in order
+
+1. **Rotate everything.** Treat every exchange key, mother key, `odogwu`, `scriptbankKey` and Supabase key in this file, and any note that ever created a business budget, as compromised.
+2. **Move authority server-side.** Validate every state transition (balances, exchange values, loans, deposits) on a trusted service or real consensus layer. Lock the database with proper RLS and authenticated writes.
+3. **Never put private keys in blocks, tables, channel names, URLs or browser storage.** Remove `getCurrentNote`, the `__test*` hooks and the public `privateKey` map from production builds.
+4. **Fix the cryptography.**
+   - Use CSPRNG keys and asymmetric encryption to the recipient (ECDH plus AES-GCM).
+   - Use Argon2 or PBKDF2 with a random salt for passwords.
+   - Never store the password itself.
+5. **Make verification fail closed.**
+   - Restore the hash checks and await every `Verify`.
+   - Reject negative, NaN and unpaired amounts.
+   - Drop the `alreadyVerified` shortcut and stop trusting URLs found in blocks.
+6. **Stop the XSS.** Replace `innerHTML` with `textContent`, and authenticate broadcast senders.
+7. **Fix the Node server.** Whitelist table and column names and enforce roles before exposing it.

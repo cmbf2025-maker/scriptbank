@@ -5,17 +5,15 @@
 	// Migrated transTypes. Grow this set as you migrate. Anything not here
 	// goes through the legacy body of generateScriptbillTransactionBlock.
 	static #txMigrated = new Set([
-		"CREATE",
-		"RECEIVE",
-		"PROFITRECIEVE",
-		"STOCKRECIEVE",
-		"BONDRECIEVE",
-		"INVESTRECIEVE",
-		"DEPOSIT",
-		"WITHDRAW",
-		"INVEST",
-		"LOAN", 
-		"PUBLISHADVERT"
+		"CREATE", "SEND", "RECIEVE", "CANCEL", "AGREEMENTRECIEVE", "WITHDRAW", "DEPOSIT", "LOAN", "INTERESTPAY", "UPDATE",
+		"AGREESEND", "AGREEMENTREQUEST", "AGREEMENTSIGN", "CANCELLED",
+		"CREATEPRODUCT", "UPDATEPRODUCT", "BUYPRODUCT", "PRODUCTSUB", "PROFITSHARING", "PROFITRECIEVE",
+		"CREATEBUDGET", "UPDATEBUDGET", "ADDITEM", "UPDATEITEM", "CANCELITEM",
+		"SUGGESTITEM", "SUGGESTBUDGET", "EXECUTEBUDGET",
+		"BUYSTOCK", "BUYBOND", "SELLSTOCK", "SELLBOND", "SOLDSTOCK", "SOLDBOND", "QUOTESTOCK", "QUOTEBOND",
+		"STOCKPAY", "BONDPAY", "STOCKRECIEVE", "BONDRECIEVE", "INVEST", "INVESTRECIEVE",
+		"BUSINESS", "VOTE", "UNVOTE", "ADVERT", "VIEWADVERT", "PUBLISHADVERT",
+		"SPLIT", "MERGE", "EXCHANGE", "CREDIT", "GETCREDIT",
 	]);
 
 	
@@ -58,79 +56,79 @@ CREATE TABLE IF NOT EXISTS public.blocks (
     id                      BIGSERIAL PRIMARY KEY,
 
     -- Core block identifiers
-    blockID                 TEXT UNIQUE,
-    formerBlockID           TEXT UNIQUE,
-    nextBlockID             TEXT UNIQUE,
+    "blockID"                 TEXT UNIQUE,
+    "formerBlockID"           TEXT UNIQUE,
+    "nextBlockID"             TEXT UNIQUE,
 
     -- Hashes
-    noteHash                TEXT,
-    transHash               TEXT,
-    realHash                TEXT,
-    totalHASH               TEXT,
-    blockHash               TEXT,
+    "noteHash"                TEXT,
+    "transHash"               TEXT,
+    "realHash"                TEXT,
+    "totalHASH"               TEXT,
+    "blockHash"               TEXT,
 
     -- Note fields
-    noteSign                TEXT,
-    noteServer              TEXT,
-    noteValue               NUMERIC DEFAULT 0,
-    noteType                TEXT,
-    noteID                  TEXT,
+    "noteSign"                TEXT,
+    "noteServer"              TEXT,
+    "noteValue"               NUMERIC DEFAULT 0,
+    "noteType"                TEXT,
+    "noteID"                  TEXT,
 
     -- Transaction fields
-    transValue              NUMERIC DEFAULT 0,
-    rankPref                TEXT,
-    transType               TEXT,
-    creditType              TEXT,
-    transTime               TIMESTAMPTZ,
-    recipient               TEXT,
+    "transValue"              NUMERIC DEFAULT 0,
+    "rankPref"                TEXT,
+    "transType"               TEXT,
+    "creditType"              TEXT,
+    "transTime"               TEXT UNIQUE,
+    "recipient"               TEXT,
 
     -- Reference fields
-    referenceID             TEXT,
-    referenceKey            TEXT,
-    splitID                 TEXT,
+    "referenceID"             TEXT,
+    "referenceKey"            TEXT,
+    "splitID"                 TEXT,
 
     -- Wallet fields
-    walletHASH              TEXT,
-    formerWalletHASH        TEXT,
-    walletSign              TEXT,
+    "walletHASH"              TEXT,
+    "formerWalletHASH"        TEXT,
+    "walletSign"              TEXT,
 
     -- Block keys / signatures
-    blockKey                TEXT,
-    blockSign               TEXT,
-    blockRef                TEXT,
-    signRef                 TEXT,
+    "blockKey"                TEXT,
+    "blockSign"               TEXT,
+    "blockRef"                TEXT,
+    "signRef"                 TEXT,
 
     -- Agreements
-    agreements              JSONB,
-    lastAgreeHash           TEXT,
-    agreeHash               TEXT,
+    "agreements"              JSONB,
+    "lastAgreeHash"           TEXT,
+    "agreeHash"               TEXT,
 
     -- Expiry / interest
-    expiry                  TIMESTAMPTZ,
-    interestRate            NUMERIC,
-    interestType            TEXT,
+    "expiry"                  TEXT,
+    "interestRate"            NUMERIC,
+    "interestType"            TEXT,
 
     -- Budget references
-    budgetRefs              JSONB,
-    budgetID                TEXT,
-    productID               TEXT,
+    "budgetRefs"              JSONB,
+    "budgetID"                TEXT,
+    "productID"               TEXT,
 
     -- Agreement payload
-    agreement               JSONB,
+    "agreement"               JSONB,
 
     -- Exchange note fields
-    exchangeNote            JSONB,
-    exBlockID               TEXT UNIQUE,
-    exNextBlockID           TEXT UNIQUE,
-    exFormerBlockID         TEXT UNIQUE,
+    "exchangeNote"            JSONB,
+    "exBlockID"               TEXT UNIQUE,
+    "exNextBlockID"           TEXT UNIQUE,
+    "exFormerBlockID"         TEXT UNIQUE,
 
     -- Product block chain fields
-    productBlockID          TEXT UNIQUE,
-    productNextBlockID      TEXT UNIQUE,
-    productFormerBlockID    TEXT UNIQUE,
+    "productBlockID"          TEXT UNIQUE,
+    "productNextBlockID"      TEXT UNIQUE,
+    "productFormerBlockID"    TEXT UNIQUE,
 
-    created_at              TIMESTAMPTZ DEFAULT NOW(),
-    updated_at              TIMESTAMPTZ DEFAULT NOW()
+    "created_at"              TIMESTAMPTZ DEFAULT NOW(),
+    "updated_at"              TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_blocks_block_id            ON public.blocks(blockID);
@@ -326,7 +324,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	//labour force in the Scriptbill network.
 	static #odogwu 		= "28kj-VVn3Ef5fvX7PhW98kz3upX4NkSHAF7HdNMZoE6NISWPO-76vMf8djompgAyd6ssc4xY4tReu4yucmMFIy-ScBMKvZcd5Abln19lXTANRrs7DVGug1n455J-GN53g_gLDLWk3EJFPvJY5b8kGHhgtxUUGrGPTpHwdesF8uE";
 	
-	static privateKey 	= {};
+	static #privateKeys 	= {};
 	
 	static publicKey 	= {};
 	
@@ -4775,7 +4773,8 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	//this help to store password set from outside the function using the 
 	//set_pass property
 	static #set_pass 				= false;
-	static #runInvest   		 	= this.#autoInvestScriptbillBudget();
+
+	static #runInvest   		 	= this.__runInvest();
 	
 	
 	
@@ -4816,6 +4815,384 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	static __testSetMigrated(type)            { this.#txMigrated.add(type); }
 	static __testClearMigrated(type)          { this.#txMigrated.delete(type); }
 	static __testHasMigrated(type)            { return this.#txMigrated.has(type); }
+
+		// ═══════════════════════════ FOUNDATION ═══════════════════════════
+	static #clientCache = new Map();
+	static #clientFor(url, key) {
+		if (typeof supabase === "undefined" || typeof url !== "string" || typeof key !== "string") return null;
+		url = url.trim(); key = key.trim();
+		if (!/^https:\/\//.test(url) || !key) return null;
+		const id = url + "|" + key;
+		if (!this.#clientCache.has(id)) {
+			try { this.#clientCache.set(id, supabase.createClient(url, key)); } catch (_) { return null; }
+		}
+		return this.#clientCache.get(id);
+	}
+
+	static #n(v) { const x = parseFloat(v); return Number.isFinite(x) ? x : 0; }
+	static #txValidAmount(v) { return typeof v === "number" && Number.isFinite(v) && v >= 0; }
+	static #txClone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+	static #txFail(reason, message) { if (message) this.errorMessage(message); return { handled: false, reason }; }
+
+	static #b64(bytes) {
+		const a = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+		let s = "";
+		for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000));
+		return btoa(s);
+	}
+	static #unb64(str) { return Uint8Array.from(atob(str), (c) => c.charCodeAt(0)); }
+	static #txRandom(bytes = 24) {
+		return this.#b64(crypto.getRandomValues(new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	}
+
+	static async #rawHash(str) {
+		const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str)));
+		return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+	}
+	// Never falls back to the note's salt (problem A4)
+	static async #saltedHash(str, salt, formular) {
+		str = String(str);
+		if (typeof salt === "string" && salt.length === 256 && formular != null && String(formular).length === 32) {
+			try { str = this.saltString(str, salt, formular); } catch (_) {}
+		}
+		return this.#rawHash(str);
+	}
+	static async #hmacB64(keyStr, msg) {
+		const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(keyStr)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+		return this.#b64(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(String(msg)))));
+	}
+	static async #chainNextID(secret, currentID) {
+		if (!secret) throw new Error("chain: no secret");
+		return this.#hmacB64(secret, "scriptbill-next|" + currentID);
+	}
+	static async #chainTag(secret) { return this.#hmacB64(secret, "scriptbill-chain-tag"); }
+
+	// Canonical JSON: key order never changes the hash (JSONB reorders keys)
+	static #canon(v) {
+		if (v === undefined) return "null";
+		if (v === null || typeof v !== "object") return JSON.stringify(v);
+		if (Array.isArray(v)) return "[" + v.map((x) => this.#canon(x)).join(",") + "]";
+		return "{" + Object.keys(v).filter((k) => v[k] !== undefined).sort()
+			.map((k) => JSON.stringify(k) + ":" + this.#canon(v[k])).join(",") + "}";
+	}
+
+	// ── Value model (A8): single source of truth ──
+	static #VALUE_EFFECT = {
+		SEND: -1, AGREESEND: -1, BUYPRODUCT: -1, PRODUCTSUB: -1, ADVERT: -1, SPLIT: -1, BUYSTOCK: -1, BUYBOND: -1,
+		INTERESTPAY: -1, PROFITSHARING: -1, GETCREDIT: -1, EXCHANGE: -1,
+		RECIEVE: 1, LOAN: 1, DEPOSIT: 1, INVESTRECIEVE: 1, STOCKRECIEVE: 1, BONDRECIEVE: 1, PROFITRECIEVE: 1,
+		VIEWADVERT: 1, PUBLISHADVERT: 1, MERGE: 1, SOLDSTOCK: 1, SOLDBOND: 1, CANCEL: 1,
+	};
+	static #valueEffect(b) {
+		if (!b || b.billed === false) return 0;
+		return this.#VALUE_EFFECT[b.transType] ?? 0;
+	}
+
+	// ── Blocks that hand a reference key to a receiver (A11) ──
+	static #REF_SENDERS = new Set([
+		"SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "ADVERT", "SPLIT", "BUYSTOCK", "BUYBOND", "INTERESTPAY",
+		"PROFITSHARING", "GETCREDIT", "EXCHANGE", "STOCKPAY", "BONDPAY", "INVEST", "INVESTRECIEVE", "SOLDSTOCK",
+		"SOLDBOND", "QUOTESTOCK", "QUOTEBOND", "CREDIT", "ADDITEM", "UPDATEITEM", "AGREEMENTREQUEST", "SUGGESTBUDGET",
+	]);
+	static #RECIEVE_SOURCES = ["SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "GETCREDIT", "EXCHANGE", "INTERESTPAY"];
+	static #PAIRS = {
+		RECIEVE:       { from: this.#RECIEVE_SOURCES, cap: () => 1, senderOk: (s) => s.transType !== "EXCHANGE" || s.exchangeSide === "buy" },
+		CANCELLED:     { from: this.#RECIEVE_SOURCES, cap: () => 1 },
+		INVESTRECIEVE: { from: ["INVEST"], cap: () => 1 },
+		PROFITRECIEVE: { from: ["PROFITSHARING"], cap: () => 1 },
+		STOCKRECIEVE:  { from: ["STOCKPAY", "QUOTESTOCK"], cap: () => 1 },
+		BONDRECIEVE:   { from: ["BONDPAY", "QUOTEBOND"], cap: () => 1 },
+		VIEWADVERT:    { from: ["ADVERT"], cap: (s) => Math.max(1, parseInt(s.agreement && s.agreement.viewers) || 1) },
+		PUBLISHADVERT: { from: ["ADVERT"], cap: () => Infinity },
+		MERGE:         { from: ["SPLIT"], cap: () => 1 },
+		GETCREDIT:     { from: ["CREDIT"], cap: (s) => parseInt(s.agreement && s.agreement.units) || Infinity },
+		SOLDSTOCK:     { from: ["BUYSTOCK"], cap: () => 1 },
+		SOLDBOND:      { from: ["BUYBOND"], cap: () => 1 },
+		QUOTESTOCK:    { from: ["SOLDSTOCK", "INVESTRECIEVE"], cap: () => 1 },
+		QUOTEBOND:     { from: ["SOLDBOND"], cap: () => 1 },
+		EXCHANGE:      { from: ["EXCHANGE"], cap: () => 1, when: (b) => b.exchangeSide === "buy", senderOk: (s) => s.exchangeSide === "sell" },
+		AGREEMENTSIGN: { from: ["AGREEMENTREQUEST"], cap: () => 1 },
+		BUSINESS:      { from: ["ADDITEM", "UPDATEITEM"], cap: () => 1, noSign: true },
+		VOTE:          { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
+		UNVOTE:        { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
+		UPDATEBUDGET:  { from: ["SUGGESTBUDGET"], cap: () => 1, when: (b) => !!b.referenceID },
+	};
+
+	// ── What gets hashed (and therefore signed) ──
+	static #HASH_EXCLUDED = ["exchangeNote", "productNote", "buyExchangeNote", "data", "exBlockID", "exFormerBlockID",
+		"exNextBlockID", "productBlockID", "productFormerBlockID", "productNextBlockID", "transHash", "blockHash",
+		"blockSign", "witnesses", "noteSign", "raw"];
+	static #HASH_EXTRA = ["refSign", "chainTag", "settles", "billed", "exchangeSide", "buyCredit", "buyAmount", "payTo",
+		"creditDraw", "splitOf", "childBlockKey", "nextRecipient", "hashScheme", "version", "transSalt", "transFormular",
+		"lastSalt", "lastFormular", "budgetKey", "budgetSign", "productSign", "businessKey", "businessSign",
+		"shareholderKey", "saleKey", "profitKey", "advertPublishers", "viewerID", "voteID", "weight", "investBasis",
+		"withdrawAccount", "loanValue", "lastBlockHash", "lastNoteHash", "defaultKey", "recievedIDs", "nextWalletHASH",
+		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress"];
+	static #txHashView(block) {
+		const allowed = new Set([...Object.keys(this.defaultBlock), ...this.#HASH_EXTRA]);
+		const view = {};
+		for (const k of Object.keys(block)) {
+			if (k.startsWith("__") || this.#HASH_EXCLUDED.includes(k) || !allowed.has(k)) continue;
+			view[k] = block[k];
+		}
+		return view;
+	}
+
+	// ── Clean starting block for handlers (A5, A7) ──
+	static #CARRY_FIELDS = ["agreements", "budgetRefs", "recievedIDs", "exchangeNote", "noteServer", "interestRate",
+		"interestType", "rankPref", "budgetID", "loanValue", "creditType", "noteType", "rankCode", "GAS"];
+	static #txBaseBlock(parent) {
+		const base = JSON.parse(JSON.stringify(this.defaultBlock));
+		base.agreement = ""; base.agreements = {}; base.budgetRefs = [];
+		delete base.transValue;
+		if (parent) for (const k of this.#CARRY_FIELDS) if (parent[k] !== undefined) base[k] = this.#txClone(parent[k]);
+		if (!base.agreements || typeof base.agreements !== "object" || Array.isArray(base.agreements)) base.agreements = {};
+		return base;
+	}
+
+	// ── Sealing (A9): RSA-hybrid for RSA addresses, ECDH for ECDSA keys ──
+	static async #sealFor(pub, obj) {
+		const data = new TextEncoder().encode(typeof obj === "string" ? obj : JSON.stringify(obj));
+		if (typeof pub !== "string") throw new Error("seal: no recipient key");
+		if (pub.length === 128) {
+			const recip = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-384", x: pub.slice(0, 64), y: pub.slice(64, 128), ext: true },
+				{ name: "ECDH", namedCurve: "P-384" }, false, []);
+			const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-384" }, true, ["deriveKey"]);
+			const aes = await crypto.subtle.deriveKey({ name: "ECDH", public: recip }, eph.privateKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+			const iv = crypto.getRandomValues(new Uint8Array(12));
+			const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, data);
+			const e = await crypto.subtle.exportKey("jwk", eph.publicKey);
+			return "ecdh1." + btoa(JSON.stringify({ x: e.x, y: e.y, iv: this.#b64(iv), ct: this.#b64(new Uint8Array(ct)) }));
+		}
+		if (pub.length === 171) {
+			const rsa = await crypto.subtle.importKey("jwk", { kty: "RSA", e: "AQAB", n: pub, alg: "RSA-OAEP-256", ext: true },
+				{ name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+			const raw = crypto.getRandomValues(new Uint8Array(32));
+			const k = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, rsa, raw);
+			const aes = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt"]);
+			const iv = crypto.getRandomValues(new Uint8Array(12));
+			const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, data);
+			return "rsa1." + btoa(JSON.stringify({ k: this.#b64(new Uint8Array(k)), iv: this.#b64(iv), ct: this.#b64(new Uint8Array(ct)) }));
+		}
+		throw new Error("seal: unsupported recipient key (length " + pub.length + ")");
+	}
+
+	static async #openWith(priv, sealed) {
+		try {
+			if (typeof sealed !== "string" || typeof priv !== "string") return null;
+			let plain;
+			if (sealed.startsWith("ecdh1.") && priv.length === 192) {
+				const p = JSON.parse(atob(sealed.slice(6)));
+				const mine = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-384", d: priv.slice(0, 64), x: priv.slice(64, 128), y: priv.slice(128, 192), ext: true },
+					{ name: "ECDH", namedCurve: "P-384" }, false, ["deriveKey"]);
+				const eph = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-384", x: p.x, y: p.y, ext: true },
+					{ name: "ECDH", namedCurve: "P-384" }, false, []);
+				const aes = await crypto.subtle.deriveKey({ name: "ECDH", public: eph }, mine, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+				plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: this.#unb64(p.iv) }, aes, this.#unb64(p.ct));
+			} else if (sealed.startsWith("rsa1.") && priv.length === 772) {
+				const p = JSON.parse(atob(sealed.slice(5)));
+				const rsa = await crypto.subtle.importKey("jwk", { kty: "RSA", e: "AQAB", alg: "RSA-OAEP-256", ext: true,
+					d: priv.slice(0, 171), dp: priv.slice(171, 257), dq: priv.slice(257, 343), n: priv.slice(343, 514),
+					p: priv.slice(514, 600), q: priv.slice(600, 686), qi: priv.slice(686, 772) },
+					{ name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
+				const raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, rsa, this.#unb64(p.k));
+				const aes = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
+				plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: this.#unb64(p.iv) }, aes, this.#unb64(p.ct));
+			} else return null;
+			const text = new TextDecoder().decode(plain);
+			return this.isJsonable(text) ? JSON.parse(text) : text;
+		} catch (_) { return null; }
+	}
+
+	static async #sealWithPassword(pw, obj) { return "pwd1." + await this.encrypt(JSON.stringify(obj), pw); }
+	static async #openWithPassword(pw, sealed) {
+		if (typeof sealed !== "string" || !sealed.startsWith("pwd1.")) return null;
+		const t = await this.decrypt(sealed.slice(5), pw);
+		return this.isJsonable(t) ? JSON.parse(t) : null;
+	}
+
+	static #noteKeyRing(note) {
+		const keys = [note.noteSecret, note.blockKey, note.BMKey, note.shareKey, note.budgetID];
+		const push = (v) => { if (typeof v === "string") keys.push(v); };
+		(note.noteProducts || []).forEach(push);
+		(note.profitKeys || []).forEach(push);
+		(note.noteBudgets || []).forEach(push);
+		(note.businesses || []).forEach(push);
+		(note.agreements || []).forEach((a) => {
+			if (!a) return;
+			push(a.key); push(a.signKey);
+			if (typeof a.key === "string" && a.key.includes("----")) a.key.split("----").forEach(push);
+		});
+		for (const m of [note.budgetKeys, note.shareKeys, note.businessKeys, note.unfulfilled, note.sentRefs]) {
+			if (m && typeof m === "object") Object.values(m).forEach(push);
+		}
+		return [...new Set(keys.filter((k) => typeof k === "string" && (k.length === 192 || k.length === 772)))];
+	}
+	static async #txOpenAny(sealed, keys) {
+		for (const k of keys) { const obj = await this.#openWith(k, sealed); if (obj) return { obj, key: k }; }
+		return null;
+	}
+
+	// One format for agreement keys on the note: { agreeID, key, signKey }
+	static #storeAgreementKey(note, agreement) {
+		if (!agreement || typeof agreement !== "object") return agreement;
+		let key = agreement.privateKey, signKey = agreement.senderSignKey;
+		if (typeof key === "string" && key.includes("----")) { const [a, b] = key.split("----"); key = a; signKey = signKey || b; }
+		if (!Array.isArray(note.agreements)) note.agreements = [];
+		if (agreement.agreeID && key && !note.agreements.some((a) => a && a.agreeID === agreement.agreeID)) {
+			note.agreements.push({ agreeID: agreement.agreeID, key, signKey: signKey || "" });
+		}
+		delete agreement.privateKey; delete agreement.senderSignKey;
+		return agreement;
+	}
+	static #agreementKeyFor(note, agreeID) { return (note.agreements || []).find((a) => a && a.agreeID === agreeID) || null; }
+
+	static async #budgetPubOf(note) {
+		const b = note && note.budgetID;
+		if (this.#isRSAPrivate(b) || this.#isECDSAKey(b)) return this.#publicKeyOf(b);
+		return b || null;
+	}
+	static async #budgetGenesis(budgetPub) {
+		const r = await this.getTransBlock(1, { budgetID: budgetPub, transType: "CREATEBUDGET" });
+		return (r && r[0] && r[0].blockID) ? r[0] : null;
+	}
+
+	static #txSetAccount(note, patch) {
+		let acct = note.accountData;
+		if (typeof acct === "string") { try { acct = JSON.parse(acct); } catch (_) { acct = {}; } }
+		if (!acct || typeof acct !== "object") acct = {};
+		Object.assign(acct, patch);
+		note.accountData = acct;
+	}
+
+	// ── Reference keys ──
+		// ── Reference keys ──
+	static async #txAttachRef(building, payload, note) {
+		const privRef = await this.generateKey(30, true, true);
+		building.blockRef = await this.#publicKeyOf(privRef);
+		building.signRef = this.#txRandom(24);
+		if (payload && typeof payload === "object") payload.privateKey = privRef;
+		if (note) {
+			if (!note.sentRefs || typeof note.sentRefs !== "object") note.sentRefs = {};
+			note.sentRefs[building.blockRef] = privRef;                     // lets the sender CANCEL later
+			const ks = Object.keys(note.sentRefs);
+			if (ks.length > 200) ks.slice(0, ks.length - 200).forEach((k) => delete note.sentRefs[k]);
+		}
+		return privRef;
+	}
+
+	// Receiver proof goes in refSign, so a block can both receive (refSign)
+	// and send onward (its own blockRef/signRef) when forward = true.
+	static async #txPairWith(building, sender, privRef, forward = false) {
+		if (!sender || !sender.signRef || !privRef) throw new Error("pair: missing sender reference or key");
+		const proof = await this.Sign(privRef, sender.signRef);
+		if (!proof) throw new Error("pair: could not sign the sender's reference");
+		building.referenceID = sender.blockID;
+		building.refSign = proof;
+		if (!forward) { building.blockRef = sender.blockRef; building.signRef = proof; }
+	}
+
+	// ── Auto-executed agreement payments taken from a parent block ──
+	static async #autoDeductions(parent) {
+		if (!parent || !parent.blockID) return 0;
+		const list = await this.getTransBlock(100, { referenceID: parent.blockID, transType: "AGREESEND" });
+		return (list || [])
+			.filter((b) => b && b.billed === false && !this.isRejectedBlock(b.blockID))
+			.reduce((s, b) => s + this.#n(b.transValue), 0);
+	}
+
+	// ── Deposit settlement against a chain's withdrawals ──
+	static async #depositsForChain(tag, beforeTime = Infinity) {
+		const client = this.createClient();
+		if (!client || !tag) return { billed: [], settled: new Map() };
+
+		const { data: wds } = await client.from("blocks").select("raw")
+			.eq("transType", "WITHDRAW").eq("raw->>chainTag", tag).limit(500);
+		const ids = (wds || []).map((r) => r.raw && r.raw.blockID).filter(Boolean);
+
+		let billed = [];
+		if (ids.length) {
+			const { data: deps } = await client.from("blocks").select("raw")
+				.eq("transType", "DEPOSIT").in("referenceID", ids).limit(1000);
+			billed = (deps || []).map((r) => r.raw).filter((d) =>
+				d && d.billed === true && !this.isRejectedBlock(d.blockID) && this.#n(d.transTime) < beforeTime);
+		}
+
+		const { data: st } = await client.from("blocks").select("raw")
+			.eq("raw->>chainTag", tag).not("raw->settles", "is", null).limit(1000);
+		const settled = new Map();
+		(st || []).forEach((r) => ((r.raw && r.raw.settles) || []).forEach((id) => settled.set(id, r.raw.blockID)));
+		return { billed, settled };
+	}
+
+	static async #pendingSettlements(note) {
+		if (!note.noteSecret) return [];
+		const { billed, settled } = await this.#depositsForChain(await this.#chainTag(note.noteSecret));
+		return billed.filter((d) => !settled.has(d.blockID)).map((d) => ({ id: d.blockID, value: this.#n(d.transValue) }));
+	}
+
+	// ── Market tips (exchange / product / wallet chains) ──
+	static async #advanceTip(column, key, start) {
+		let h = start;
+		for (let i = 0; i < 50; i++) {
+			const next = await this.#chainNextID(key, h);
+			const hit = await this.getTransBlock(1, { [column]: next });
+			if (!hit.length || !hit[0] || !hit[0].blockID) return { prev: h, id: next };
+			h = next;
+		}
+		this.errorMessage("Could not find the tip of the " + column + " chain.");
+		return null;
+	}
+
+	static async #advanceMarketTip(field, column, market) {
+		const cacheKey = `tip_${column}_${String(market.exchangeID).slice(0, 32)}`;
+		let start = this.l[cacheKey];
+		if (!start) {
+			const client = this.createClient();
+			if (client) {
+				const { data } = await client.from("blocks").select(column)
+					.eq(`raw->${field}->>exchangeID`, market.exchangeID)
+					.order("transTime", { ascending: false }).limit(1);
+				start = data && data[0] && data[0][column];
+			}
+		}
+		const t = await this.#advanceTip(column, market.exchangeKey, start || "genesis|" + market.exchangeID);
+		if (t) this.l[cacheKey] = t.id;
+		return t;
+	}
+
+	// ── Rank code for a note (note-level value, converted to SBCRD) ──
+	static async #txRankCode(note) {
+		if (!note.walletRank) note.walletRank = this.#txRandom(24);
+		let value = this.#n(note.noteValue) - this.#n(note.loanValue);
+		if (note.noteType && (note.noteType.length - note.noteType.lastIndexOf("SBCRD")) !== 5) {
+			const ex = await this.getExchangeValue("SBCRD", note.noteType).catch(() => null);
+			if (ex && this.#n(ex[0]) > 0) value = value / this.#n(ex[0]);
+		}
+		const ranks = Object.values(this.#scriptbillRanks);
+		const rank = ranks.find((r) => value >= r.min && value < r.max) || ranks[0];
+		return await this.encrypt(rank.code, note.walletRank);
+	}
+
+	// Stock / pay from a business budget's partner rules
+	static #txStockShares(budget, amount, working = false) {
+		const value = this.#n(budget.value) || 1;
+		const rule  = working ? budget.workingPartner : budget.sleepingPartner;
+		const pct   = this.#n(working ? budget.workingPartnerShare : budget.sleepingPartnerShare);
+		const stock = amount / value;
+		switch (rule) {
+			case "percent-high":  return { stock, pay: (amount + amount * pct) / value };
+			case "percent-low":   return { stock, pay: (amount - amount * pct) / value };
+			case "dividend-high": return { stock, pay: stock + pct };
+			case "dividend-low":  return { stock, pay: stock - pct };
+			default:              return { stock, pay: stock };
+		}
+	}
+
+	static #marketIndex(m) {
+		const mother = this.#n(m && m.motherValue);
+		return mother > 0 ? (this.#n(m.demandValue) + this.#n(m.exchangeValue)) / mother : 0;
+	}
 	
 
 	constructor(walletID = '', noteAddress = '', password = '', note = ''){
@@ -4872,9 +5249,738 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 			this.errorMessage(e.toString());
 			return data;
 		}
-	}	
+	}
+
+
+
+	static async #generateMotherKeys( noteType = false ){		
+		
+		let type, retype, currency, block, motherKeys;
+		
+		try{
+			if( this.motherKeysURL ){
+				motherKeys = await fetch(this.motherKeysURL).then( resp =>{
+					return resp.text();
+				}).then( keys =>{
+					if( this.isJsonable( keys ) )
+						keys = JSON.parse( keys );
+					else 
+						keys = false;
+					
+					return keys;
+				});
+			} else {
+				motherKeys = await fetch('/mothers.json').then( resp =>{
+					return resp.text();
+				}).then( keys =>{
+					if( this.isJsonable( keys ) )
+						keys = JSON.parse( keys );
+					else 
+						keys = false;			
+					
+					return keys;
+				});
+			}
+				
+			if( motherKeys && motherKeys.noteAddresses ){
+				this.#motherKeys 	= JSON.parse( JSON.stringify( motherKeys ) );
+				return this.#motherKeys;
+			} else {
+				motherKeys = await fetch(this.#default_scriptbill_server + '/mothers.json').then( resp =>{
+					return resp.text();
+				}).then( keys =>{
+					if( this.isJsonable( keys ) )
+						keys = JSON.parse( keys );
+					else 
+						keys = false;
+					return keys;
+				});
+				if( motherKeys )
+					this.#motherKeys 	= JSON.parse( JSON.stringify( motherKeys ) );
+				
+				return this.#motherKeys;
+			}			
+		} catch(e) {
+			
+			motherKeys = await fetch(this.#default_scriptbill_server + 'mothers.json').then( resp =>{
+					return resp.text();
+				}).then( keys =>{
+					//console.log( keys );
+					if( this.isJsonable( keys ) )
+						keys = JSON.parse( keys );
+					else 
+						keys = false;
+					
+					return keys;
+				});
+				
+			if( motherKeys && motherKeys.noteAddresses ){
+				this.#motherKeys 		= JSON.parse( JSON.stringify( motherKeys ) );
+				return this.#motherKeys;
+			} else {
+				this.errorMessage("Mother Keys Not Found....Generating Default Keys For Scriptbank Exchange Notes.");
+				if( ! this.#motherKeys ){
+					this.#motherKeys = {};
+				
+					this.#motherKeys.noteAddresses = {};
+					this.#motherKeys.budgetIDS		= {};
+				} else {
+					if( Object.keys( this.#motherKeys ).length >= Object.keys( this.#fiatCurrencies ) ){
+						if( noteType && this.#motherKeys[ noteType ] ){
+							return this.#motherKeys[ noteType ];
+						}
+						return this.#motherKeys;
+					}				
+				}
+				
+				let note = JSON.parse( JSON.stringify( this.#note ));
+						
+				for( type in this.#fiatCurrencies ){
+					
+					setTimeout( async (type)=>{
+						retype 			= type + "CRD";
+						this.noteTypeS 	= retype;
+						block       	= await this.getTransBlock(1);
+						currency 		= this.#fiatCurrencies[ type ];
+						this.#motherKeys[ retype ] = await this.generateKey(0, true);
+						
+						/* var string = "SCRIPTBANKCREDITNOTE" + currency;
+						var string = await this.hashed( string ); */
+						if( ! this.#motherKeys.budgetIDS )
+							this.#motherKeys.budgetIDS = {};
+						
+						this.#motherKeys.budgetIDS[retype] 		= await this.generateKey(0, true);
+						
+						//assuring the settin of noteAddresses
+						if( ! this.#motherKeys.noteAddresses )
+							this.#motherKeys.noteAddresses  = {};
+						
+						if( block && block[0] && block[0].exchangeNote && block[0].blockID && block[0].exchangeNote.exchangeKey ){
+							this.#motherKeys.noteAddresses[ retype ] = block[0].exchangeNote.exchangeKey;
+							this.#isExchangeMarketMining = true;
+							formerBlock = JSON.parse( JSON.stringify( block ));
+							var id 				= await this.generateKey(10);
+							await this.setPrivateKey( this.#motherKeys[ retype ], id );
+							formerBlock.exchangeNote.motherKey = await this.getPublicKey(id);
+							await this.setPrivateKey( this.#motherKeys.budgetIDS[ retype ], id );
+							formerBlock.exchangeNote.budgetID = await this.getPublicKey(id, true);
+							this.#note = JSON.parse( JSON.stringify( block[0].exchangeNote ));
+							this.#note.noteAddress = block[0].exchangeNote.exchangeID;
+							this.#note.noteSecret = block[0].exchangeNote.exchangeKey;
+							this.#note.noteType 	= retype;
+							let details 		= JSON.parse( JSON.stringify( this.defaultBlock ));
+							details.transType = "UPDATE";
+							details.transValue = 0;
+							await this.generateScriptbillTransactionBlock(details);							
+						}						
+						else				
+							this.#motherKeys.noteAddresses[ retype ] = await this.generateKey(0, true);
+						
+						
+						
+						/* var string 	= "SCRIPTBANKCREDITBUDGET" + currency.toUpperCase();
+						var string 	= await this.hashed( string ); */
+						
+					}, 2000, type );
+					
+				}
+				setTimeout( ()=>{
+					this.download( JSON.stringify( this.#motherKeys ), 'mothers.json' );
+				},(( Object.keys( this.#fiatCurrencies).length * 2000 ) + 5000 ) );
+					
+				
+			}
+		}
+		
+		if( noteType && this.#motherKeys[ noteType  ] )
+			return this.#motherKeys[ noteType ];
+		
+		return this.#motherKeys;
+	}
+
+	static async #generatePassword( userInput ){
+		////console.log( "#generatePassword running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
+		this.funcUp[ this.funcUp.length] = "#generatePassword";
+		try {
+			this.#password 		= CryptoJS.SHA256( CryptoJS.MD5( CryptoJS.SHA1( userInput ).toString( CryptoJS.enc.Base64 ) ).toString( CryptoJS.enc.Base64 ) + userInput ).toString( CryptoJS.enc.Base64 );	
+					
+			//console.log("Password generated " + this.#password );
+			
+			/* this.l.user_pass 				= this.#password;
+			this.s.user_pass 				= this.#password; */				
+			
+			return this.#password;
+		} catch(e){
+			console.error(e);
+			this.errorMessage(e.toString());
+			return false;
+		}
+	}//Mjd1SHhLVWJXbW5tMml2ckdwNm1JdU9XajlRbzFa
 	
+	static async #getPassword( userInput = "", note = false ){
+		//console.log("getPassword running!!! " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
+		this.funcUp[ this.funcUp.length] = "#getPassword";
+		try {
+			if( ! this.binary && this.s.uploaded ){
+				this.binary = await this.resolvePersistentData( this.s.uploaded, 'binaries', false );
+			}
+									
+			if( ( this.l.uploadedNote || this.binary ) && ! this.#passwordKey && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
+				
+				//console.log( userInput == "" , ! this.s.user_input , this.alertDetails, this.s.user_input,  userInput);
+				if( userInput == "" && ! this.s.user_input && this.alertDetails )
+					userInput 	= await this.createPrompt("No Current Note Found Logged In, But an Uploaded Note was Found!, Please enter your Password For This Note.", "");
+				
+				if( userInput != "" || this.s.user_input  ) {
+					
+					if( ! userInput )
+						userInput 		= this.s.user_input;
+					
+					this.l.user_pass   	= userInput;
+					this.#password 		= await this.#generatePassword( userInput );
+					//this.l.user_pass 		= this.#password;
+					
+					//if done with it we remove the input.
+					if( this.s.user_input )
+						delete this.s.user_input;
+					
+				} 
+				
+				//next we debinarilize the note.
+				if( ! this.binary )
+					this.binary 		= this.l.uploadedNote;
+				
+				let debinarilize 	= await this.debinarilize();
+				
+				//setting the password as private key to decrypt the note.
+				var string 	= this.#password;
+				let note 	= Object.assign(this.#note ?? {} );
+				this.#note 	= null;
+				//now let'this.s decrypt the note.
+				note 		= this.decrypt( debinarilize, await this.hashed( string ) );
+				this.#note 	= Object.assign( note );
+				//the note must be jsonable for to be sure it was correctly decrypted.
+				if( this.isJsonable( note ) ){
+					this.#note 		= JSON.parse( note );
+					
+							
+					//return the password gotten,
+					return this.#password;
+				} else {
+					//return false; no password gotten and no note to generate the password for..
+					return false;
+				}			
+			}  else if( this.s.currentNote && this.isJsonable( this.s.currentNote ) ){
+				//console.log( "current note is true. Stored password: " + this.l.user_pass );
+				note 		= JSON.parse( this.s.currentNote );
+				
+				if( this.l.user_pass || this.s.user_pass ){
+					this.#password 		= this.#generatePassword( this.l.user_pass || this.s.user_pass );
+					
+					if( this.#password ){
+						return this.#password;
+					} else {
+						this.errorMessage( "No Password was found logged in" );
+						return false;
+					}
+				} else {
+					this.errorMessage("no password was found logged in for note " + note.noteAddress + " We will be logging the note out to re login again.");
+					delete this.s.currentNote;
+					return false;
+				}
+			} else if( ( note || this.l.uploadedNote ) && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
+					userInput 		= this.s.user_input;
+					
+					if( ! userInput && this.alertDetails )				
+						userInput 		= await this.createPrompt("We couldn't find a password connected to this note. Please enter the password for this note", "");
+					
+					if( userInput != "" ){
+						this.l.user_pass 	= userInput;
+						this.#password 		= await this.#generatePassword( userInput );
+						
+						//this.l.user_pass 	= this.#password;
+						return this.#password;
+					} else {
+						this.errorMessage("We couldn't retrieve the logged password key for this note " + note.noteAddress );
+						return false;
+					}
+			} else {
+				this.errorMessage("No Uploaded Note or Real Scriptbill Note Data was Found while trying to get password");
+				return false;
+			}
+		} catch(e){
+			console.error(e);
+			this.errorMessage(e.toString());
+			return false;
+		}
+	}
 	
+	static async #getCurrentNote(){		
+		////console.log("getCurrentNote running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length]);
+		this.funcUp[ this.funcUp.length] = "getCurrentNote";
+		let funcUp = this.funcUp[ this.funcUp.length];
+		this.funcUp[ this.funcUp.length] = "getCurrentNote";
+		try {		
+			if( ! this.#password ){
+				this.#password = await this.#getPassword();
+			}
+			
+			let currentNote = false, note_data, decrypted, key;
+			
+			if( ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ) {
+				//console.log("chrome.storage", "current note");
+				if( chrome && chrome.storage ){
+					currentNote 	= await chrome.storage.session.get("currentNote");
+					
+					if( currentNote.currentNote && this.isJsonable( currentNote.currentNote ) ){
+						//console.log( "returning", this.#password );
+						currentNote 		= JSON.parse( currentNote.currentNote );
+					} else {
+						return false;
+					}
+				}
+				 
+			} else {
+				currentNote 	= JSON.parse( this.s.currentNote );
+			}
+			
+			if( ! this.#password ){
+				return false;
+			}
+			
+			//////alert("checks 2");
+			
+			let persistentNote = await this.resolvePersistentData( "currentNote", "userNotes", false );
+			
+			if( this.isJsonable( persistentNote ) )
+				persistentNote = JSON.parse( persistentNote );
+			
+			
+			if( currentNote.transTime < persistentNote.transTime && currentNote.noteAddress == persistentNote.noteAddress )
+				currentNote 		= JSON.parse( JSON.stringify( persistentNote ));
+			
+			var string 		= 	this.#password;
+			let note 			= Object.assign( this.#note ?? {} );
+			this.#note 			= null;			
+			let pass 			= await this.hashed( string );
+			let testType 		= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD"));
+											
+			this.blockID 		= currentNote.blockID;
+			let stored 			= await window.navigator.storage.getDirectory("scriptStorage", {create: true}).catch( error =>{this.errorMessage( error.toString() );  return false;}), file, text;
+			
+			if( funcUp == "exchangeCredits" || ! this.currentNote ){
+				
+				this.#currentNote 		= await this.getCurrentExchangeNote( currentNote.noteType );			
+				
+				if( ! this.#currentNote ){
+					//////alert("checks 2");
+					let block 			= await this.getTransBlock(1, {blockID: currentNote.blockID});
+					
+					if( ! block.length ){
+						this.errorMessage("this note does note seem to be valid: " + currentNote.noteAddress + " Can't get current Note ");
+						return false;					
+					}
+					
+					if( window.navigator.onLine && this.#fiatCurrencies[ testType ] ){
+						let motherKeys 		= await this.#generateMotherKeys();
+						this.#currentNote					= JSON.parse( JSON.stringify( this.defaultBlock.exchangeNote ) );
+						this.#currentNote.noteType 			= currentNote.noteType;
+						this.#currentNote.withdrawAccount 	= {accountType: "BTC", accountDetails: this.#ScriptbankAccounts[ Math.round( Math.random() * this.#ScriptbankAccounts.length ) ]};
+						
+						//console.log( motherKeys );
+						var id 				= await this.generateKey(10);
+						await this.setPrivateKey( motherKeys.noteAddresses[ currentNote.noteType ], id );
+						this.#currentNote.motherKey 		= await this.getPublicKey(id);
+						this.#currentNote.creditType 		= "fiat";
+						const servers 						= await this.getNoteServers(currentNote.noteType);
+						//console.log("Block is not true, reverting back to Scriptbank default fiat");
+						//await this.createAlert("checn");
+						//calculating the exchange IDs
+						this.#currentNote.noteServer 		= servers.url;
+						this.#currentNote.noteKey 			= servers.key;
+						let privKey 			= motherKeys.noteAddresses[ currentNote.noteType ];
+						var id 				= await this.generateKey(10);
+						await this.setPrivateKey( privKey, id );
+						pubKey 				= await this.getPublicKey(id);
+						this.#currentNote.exchangeID 	= pubKey;
+						this.#currentNote.noteSecret  	= privKey;
+						this.#currentNote.exchangeKey	= privKey;
+						this.#currentNote.noteAddress 	= pubKey;
+						var string = "SCRIPTBANKFIATEXCHANGEWALLET";
+						this.#salted 					= true;
+						this.#currentNote.walletID 		= await this.hashed( string );
+						privKey 		= motherKeys.budgetIDS[ currentNote.noteType ];
+						await this.setPrivateKey( privKey, id );
+						this.#currentNote.budgetID 		= await this.getPublicKey(id);
+						this.#currentNote.motherType 	= "SBCRD";
+						
+						let agreement 				=  this.budgetConfig;
+					
+						agreement.name 			= this.#fiatCurrencies[ testType ] + " Scriptbill Credit";
+						
+						//the bond units should be preset but can be updated anytime the
+						//creator wishes.
+						//exchange market sells bond instead of credit when there is no credit in the exchange market.
+						agreement.value 		= parseFloat( Math.round( Math.random() * 10000000000 ) );
+						
+						//other details of the agreement must be set.
+						//the exchange note remains at the this.#currentNote global variable.
+						agreement.budgetCredit 		= currentNote.noteType;
+						agreement.max_exec			= "none";
+						agreement.budgetType 		= "governmental";
+						agreement.stockID 			= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD") ) + "BND";
+						
+						
+						privKey 						= motherKeys[ 'noteAddresses' ][ `${testType}CRD` ];
+						await this.setPrivateKey( privKey, id );
+						currentNote.noteSecret 			= privKey;
+						currentNote.noteAddress 		= await this.getPublicKey(id);
+						currentNote.budgetID 			= motherKeys['budgetIDS'][`${testType}CRD`];
+						
+						if( ! currentNote.noteBudgets )
+							currentNote.noteBudgets = [];
+						
+						this.#isExchangeMarketMining 	= true;
+						this.#note 						= JSON.parse( JSON.stringify( currentNote ));
+						
+						let budget  					= await this.createScriptbillBudget( agreement, currentNote );
+						//console.log( budget, JSON.stringify( budget ));
+						//await this.createAlert("Check Budget");					
+						this.#isExchangeMarketMining 	= false;
+						
+						/* //console.log( "budget block: " + budget, " type: " + typeof budget, "stringified: " + JSON.stringify( budget ) );
+						await this.createAlert( "check Budget" ); */
+						this.response 					= JSON.parse( JSON.stringify( budget ) );
+						
+						if( budget && budget.blockID && budget.transType && budget.transType == "CREATEBUDGET" ){
+							this.defaultBlock.exBlockID 		= budget.blockID;
+							this.defaultBlock.exFormerBlockID 	= budget.formerBlockID;
+							this.defaultBlock.exNextBlockID 	= budget.nextBlockID;
+							this.defaultBlock.budgetID 			= budget.budgetID;
+						} else {
+							this.errorMessage("budget block for " + currentNote.noteType + " Exchange Market Was Not Successfully Created!!!");
+							return false;
+						}
+					
+					}
+					try {
+						if( ! this.#currentNote )
+							this.#currentNote 		= JSON.parse( JSON.stringify( block[0].exchangeNote ));
+					} catch(e){
+						console.error(e);
+						this.errorMessage(" Can't get current note from current note's block: " + currentNote.noteAddress );
+						return false;
+					}
+				}
+			}
+			else {
+				this.#currentNote = JSON.parse( JSON.stringify( this.currentNote ));
+				delete this.currentNote;
+			}
+			
+			//this shows that the keys weren't encrypted...a bad practice though because it exposes the privatekeys in the note.
+			if( typeof currentNote.profitKeys == 'object' && typeof currentNote.noteBudgets == 'object' && typeof currentNote.noteProducts == 'object' && typeof currentNote.noteSubs == 'object' && typeof currentNote.agreements == 'object' ) {
+				
+				let realNote 	= JSON.parse( JSON.stringify( note ));
+				this.#note 		= null;
+				delete realNote.noteSign;
+				delete realNote.noteHash;
+				delete realNote.transHash;
+				
+				var string 		= JSON.stringify( realNote );
+				this.#noteHASH 	= await this.hashed( string );
+				this.#note = JSON.parse( JSON.stringify( currentNote ));
+				return currentNote;
+			}
+			
+			for( key in currentNote ){
+				note_data = currentNote[ key ];
+				
+				if( key == 'noteSecret' ){
+					currentNote.noteSecret = this.decrypt( note_data, pass );
+					//await file.remove();
+				}
+				else if( key == 'budgetID' ){
+					if( ! this.saveOnNote ){
+						file 					= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 					= await file.getFile();
+						text					= await file.text();
+						
+						decrypted 				= this.decrypt( text, pass );
+						currentNote.budgetID 	=  decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.budgetID 	=  decrypted;
+					}
+					
+					//await file.remove();
+				}
+				else if( key == 'blockKey' ) {
+					currentNote.blockKey = this.decrypt( note_data, pass );
+				}
+				else if( key == 'profitKeys' ) {
+					if( ! this.saveOnNote ){
+						file 					= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 					= await file.getFile();
+						text					= await file.text();
+						
+						decrypted 				= this.decrypt( text, pass );
+						currentNote.profitKeys 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.profitKeys 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();
+				}
+				else if( key == 'noteProducts' ){
+					if( ! this.saveOnNote ){
+						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 						= await file.getFile();
+						text						= await file.text();
+						
+						decrypted 					= this.decrypt( text, pass );
+						currentNote.noteProducts 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.noteProducts 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();					
+				}
+				else if( key == 'noteBudgets' ){
+					if( ! this.saveOnNote ){
+						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 						= await file.getFile();
+						text						= await file.text();
+						
+						decrypted 					= this.decrypt( text, pass );
+						currentNote.noteBudgets 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.noteBudgets 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();
+				}
+				else if( key == 'agreements' ){
+					if( ! this.saveOnNote ){
+						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 						= await file.getFile();
+						text						= await file.text();
+						
+						decrypted 					= this.decrypt( text, pass );
+						currentNote.agreements 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.agreements 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();
+				}
+				else if( key == 'noteSubs' ){
+					if( ! this.saveOnNote ){
+						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 						= await file.getFile();
+						text						= await file.text();
+						
+						decrypted 					= this.decrypt( text, pass );
+						currentNote.noteSubs 		= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.noteSubs 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();
+				}
+				else if( key == 'unfulfilled' ){
+					if( ! this.saveOnNote ){
+						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+					
+						if( ! file ) continue;
+						
+						file 						= await file.getFile();
+						text						= await file.text();
+						
+						decrypted 					= this.decrypt( text, pass );
+						currentNote.unfulfilled 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					} else {
+						decrypted 				= this.decrypt( note_data, pass );
+						currentNote.unfulfilled 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
+					}
+					
+					//await file.remove();
+				}
+			}
+			//console.log( "CURRENT NOTE GOTTEN: " + JSON.stringify( currentNote ), "TYPEOF: " + typeof currentNote );
+			
+			delete currentNote.noteHash;
+			delete currentNote.transHash;
+			delete currentNote.noteSign;
+			var string = JSON.stringify( currentNote );
+			this.#note 		= null;
+			this.#noteHASH	= await this.hashed( string );
+			this.#note = JSON.parse( JSON.stringify( currentNote ));
+			return this.#note;
+		} catch(e){
+			this.errorMessage(e.toString());
+			console.error(e);
+			return false;
+		}
+	}
+
+	// ── Key helpers ────────────────────────────────────────────────
+	static #isECDSAKey(k)   { return typeof k === "string" && k.length === 192; }
+	static #isRSAPrivate(k) { return typeof k === "string" && k.length === 772; }
+
+	static async #publicKeyOf(secret) {
+		const id = await this.generateKey(10);
+		await this.setPrivateKey(secret, id);
+		return this.getPublicKey(id, this.#isECDSAKey(secret));
+	}
+
+	// One signing key per budget, so a businessManager with several businesses
+	// can keep updating all of them.
+	static async #mintBudgetKey(note, budgetPub) {
+		const key = await this.generateKey(10, true, true);           // ECDSA
+		if (!note.budgetKeys || typeof note.budgetKeys !== "object") note.budgetKeys = {};
+		note.budgetKeys[budgetPub] = key;
+		note.budgetKey = key;                                           // back-compat
+		return key;
+	}
+
+	// Must match the rule CREATEBUDGET used, or verifyData rejects updates.
+	static #budgetSigningKey(note, budget) {
+		if (budget.budgetType === "personal" || budget.budgetType === "family") return this.#budgetSecret;
+		return (note.budgetKeys && note.budgetKeys[budget.budgetID]) || note.budgetKey || null;
+	}
+
+	// ── Public market note sanitiser ───────────────────────────────
+	// Public notes may publish exchangeKey (by design), but never the manager's
+	// private material, and budgetID must always be the PUBLIC key.
+	static #PRIVATE_NOTE_FIELDS = [
+		"noteSecret", "noteAddress", "noteBudgets", "budgetKeys", "budgetKey", "businesses",
+		"businessKeys", "agreements", "profitKeys", "noteProducts", "noteSubs", "unfulfilled",
+		"walletRank", "accountData", "stockNotes", "bondNotes", "noteSalt", "noteFormular",
+		"referer", "referee", "verifyID", "recievedBlockID", "recievedTime", "block", "blocks",
+		"accessToken", "supabaseKey", "rankValue",
+	];
+
+	static async #toPublicMarketNote(marketNote) {
+		if (!marketNote || typeof marketNote !== "object") return marketNote;
+		const pub = JSON.parse(JSON.stringify(marketNote));
+
+		for (const f of this.#PRIVATE_NOTE_FIELDS) delete pub[f];
+		// a user note's transKey is a string secret; an exchange note's is account info (array/object)
+		if (typeof pub.transKey === "string") delete pub.transKey;
+
+		if (this.#isRSAPrivate(pub.budgetID) || this.#isECDSAKey(pub.budgetID)) {
+			this.errorMessage("Private budget key found on a public market note; publishing its public key instead.");
+			pub.budgetID = await this.#publicKeyOf(pub.budgetID);
+		}
+		return pub;
+	}
+
+	// ── One credit / company per stockID: earliest CREATEBUDGET wins ───────
+	static async #earliestBudgetForStock(stockID, response = null) {
+		if (!stockID) return null;
+		const found = [];
+
+		const local = await this.getDataPersistently("transType", "CREATEBUDGET").catch(() => null);
+		if (Array.isArray(local)) found.push(...local.filter((b) => b && b.agreement && b.agreement.stockID === stockID));
+
+		for (const { client } of await this.#clientsForBlock(response || { noteType: stockID })) {
+			const { data } = await client.from("blocks").select("*")
+				.eq("transType", "CREATEBUDGET")
+				.eq("agreement->>stockID", stockID)
+				.order("transTime", { ascending: true })
+				.limit(5);
+			if (data) found.push(...data);
+		}
+
+		return found
+			.filter((b) => b && b.blockID && !this.isRejectedBlock(b.blockID))
+			.sort((a, b) => (parseInt(a.transTime) - parseInt(b.transTime)) ||
+				String(a.blockID).localeCompare(String(b.blockID)))[0] || null;
+	}
+
+	static #randomCode(len) {
+		const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+		return Array.from(crypto.getRandomValues(new Uint8Array(len)), (x) => A[x % 26]).join("");
+	}
+
+	static async #resolveStockID(cfg, note) {
+		const type = cfg.budgetType;
+		if (type !== "business" && type !== "governmental") return "";
+
+		if (type === "business") {
+			for (let i = 0; i < 5; i++) {
+				const id = this.#randomCode(12) + "STK";
+				if (!(await this.#earliestBudgetForStock(id))) return id;
+			}
+			this.errorMessage("Could not generate a unique stock ID, please retry.");
+			return false;
+		}
+
+		// governmental
+		let wanted = String(cfg.stockID || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+		if (wanted && !wanted.endsWith("CRD")) wanted += "CRD";
+		if (wanted === "CRD") wanted = "";
+
+		if (wanted) {
+			const first = await this.#earliestBudgetForStock(wanted);
+			if (!first) return wanted;
+			if (note && note.budgetID && first.budgetID === await this.#publicKeyOf(note.budgetID)) return wanted; // ours → update path
+			this.errorMessage(`Credit ${wanted} already exists (block ${first.blockID}). Choose another code.`);
+			return false;
+		}
+		for (let i = 0; i < 5; i++) {
+			const id = this.#randomCode(6) + "CRD";
+			if (!(await this.#earliestBudgetForStock(id))) return id;
+		}
+		this.errorMessage("Could not generate a unique credit code, please retry.");
+		return false;
+	}
+
+	// Shape rules for budget blocks (replaces the broken condition in verifyData)
+	static #budgetBlockShapeError(r) {
+		const a = r.agreement;
+		if (!a || typeof a !== "object") return "no budget agreement";
+		if (!a.budgetType || !a.budgetID || !a.name) return "budget agreement is missing budgetType, budgetID or name";
+		if (this.#isRSAPrivate(a.budgetID) || this.#isECDSAKey(a.budgetID)) return "budget agreement publishes a private budgetID";
+
+		if (a.budgetType === "business" || a.budgetType === "governmental") {
+			if (!a.stockID) return "budget agreement is missing stockID";
+
+			if (r.transType === "CREATEBUDGET") {
+				if (a.budgetID !== r.budgetID) return "agreement.budgetID does not match block budgetID";
+				const m = a.budgetType === "business" ? r.productNote : r.exchangeNote;
+				if (!m || !m.exchangeID) return "missing public market note";
+				if (m.budgetID !== r.budgetID) return "market note budgetID does not match block budgetID";
+				if (m.noteType !== a.stockID) return "market note type does not match stockID";
+				if (this.#isRSAPrivate(m.budgetID) || this.#isECDSAKey(m.budgetID)) return "market note publishes a private budgetID";
+			}
+		}
+		return null;
+	}
 	
 	static async init(walletID = '', noteAddress = '', password = '', note = ''){
 		this.#noVerify			= false;
@@ -4953,7 +6059,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 
 					let note = Object.assign( this.#note );
 					this.#note = null;
-					//console.log( "private key set: " + this.privateKey );
+					//console.log( "private key set: " + this.#privateKeys );
 					note = this.decrypt( noteEncrypt, await this.hashed( string ) );
 					this.#note = Object.assign(note);
 					
@@ -5265,103 +6371,6 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		}
 	}
 	
-	static async #getPassword( userInput = "", note = false ){
-//		//console.log("getPassword running!!! " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
-		this.funcUp[ this.funcUp.length] = "#getPassword";
-		try {
-			if( ! this.binary && this.s.uploaded ){
-				this.binary = await this.resolvePersistentData( this.s.uploaded, 'binaries', false );
-			}
-									
-			if( ( this.l.uploadedNote || this.binary ) && ! this.#passwordKey && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
-				
-				//console.log( userInput == "" , ! this.s.user_input , this.alertDetails, this.s.user_input,  userInput);
-				if( userInput == "" && ! this.s.user_input && this.alertDetails )
-					userInput 	= await this.createPrompt("No Current Note Found Logged In, But an Uploaded Note was Found!, Please enter your Password For This Note.", "");
-				
-				if( userInput != "" || this.s.user_input  ) {
-					
-					if( ! userInput )
-						userInput 		= this.s.user_input;
-					
-					this.l.user_pass   	= userInput;
-					this.#password 		= await this.#generatePassword( userInput );
-					//this.l.user_pass 		= this.#password;
-					
-					//if done with it we remove the input.
-					if( this.s.user_input )
-						delete this.s.user_input;
-					
-				} 
-				
-				//next we debinarilize the note.
-				if( ! this.binary )
-					this.binary 		= this.l.uploadedNote;
-				
-				let debinarilize 	= await this.debinarilize();
-				
-				//setting the password as private key to decrypt the note.
-				var string 	= this.#password;
-				let note 	= Object.assign(this.#note ?? {} );
-				this.#note 	= null;
-				//now let'this.s decrypt the note.
-				note 		= this.decrypt( debinarilize, await this.hashed( string ) );
-				this.#note 	= Object.assign( note );
-				//the note must be jsonable for to be sure it was correctly decrypted.
-				if( this.isJsonable( note ) ){
-					this.#note 		= JSON.parse( note );
-					
-							
-					//return the password gotten,
-					return this.#password;
-				} else {
-					//return false; no password gotten and no note to generate the password for..
-					return false;
-				}			
-			}  else if( this.s.currentNote && this.isJsonable( this.s.currentNote ) ){
-				//console.log( "current note is true. Stored password: " + this.l.user_pass );
-				note 		= JSON.parse( this.s.currentNote );
-				
-				if( this.l.user_pass || this.s.user_pass ){
-					this.#password 		= this.#generatePassword( this.l.user_pass || this.s.user_pass );
-					
-					if( this.#password ){
-						return this.#password;
-					} else {
-						this.errorMessage( "No Password was found logged in" );
-						return false;
-					}
-				} else {
-					this.errorMessage("no password was found logged in for note " + note.noteAddress + " We will be logging the note out to re login again.");
-					delete this.s.currentNote;
-					return false;
-				}
-			} else if( ( note || this.l.uploadedNote ) && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
-					userInput 		= this.s.user_input;
-					
-					if( ! userInput && this.alertDetails )				
-						userInput 		= await this.createPrompt("We couldn't find a password connected to this note. Please enter the password for this note", "");
-					
-					if( userInput != "" ){
-						this.l.user_pass 	= userInput;
-						this.#password 		= await this.#generatePassword( userInput );
-						
-						//this.l.user_pass 	= this.#password;
-						return this.#password;
-					} else {
-						this.errorMessage("We couldn't retrieve the logged password key for this note " + note.noteAddress );
-						return false;
-					}
-			} else {
-				this.errorMessage("No Uploaded Note or Real Scriptbill Note Data was Found while trying to get password");
-				return false;
-			}
-		} catch(e){
-			console.error(e);
-			this.errorMessage(e.toString());
-			return false;
-		}
-	}
 	
 	static saltString(stringToHash, salt, numericData) {
 		// Validate inputs
@@ -5413,501 +6422,6 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		return saltedArray.join('');
 	}
 	
-	static async #generatePassword( userInput ){
-		////console.log( "#generatePassword running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
-		this.funcUp[ this.funcUp.length] = "#generatePassword";
-		try {
-			this.#password 		= CryptoJS.SHA256( CryptoJS.MD5( CryptoJS.SHA1( userInput ).toString( CryptoJS.enc.Base64 ) ).toString( CryptoJS.enc.Base64 ) + userInput ).toString( CryptoJS.enc.Base64 );	
-					
-			//console.log("Password generated " + this.#password );
-			
-			/* this.l.user_pass 				= this.#password;
-			this.s.user_pass 				= this.#password; */				
-			
-			return this.#password;
-		} catch(e){
-			console.error(e);
-			this.errorMessage(e.toString());
-			return false;
-		}
-	}//Mjd1SHhLVWJXbW5tMml2ckdwNm1JdU9XajlRbzFa
-	
-	static async #getCurrentNote(){		
-		////console.log("getCurrentNote running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length]);
-		this.funcUp[ this.funcUp.length] = "getCurrentNote";
-		let funcUp = this.funcUp[ this.funcUp.length];
-		this.funcUp[ this.funcUp.length] = "getCurrentNote";
-		try {		
-			if( ! this.#password ){
-				this.#password = await this.#getPassword();
-			}
-			
-			let currentNote = false, note_data, decrypted, key;
-			
-			if( ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ) {
-				//console.log("chrome.storage", "current note");
-				if( chrome && chrome.storage ){
-					currentNote 	= await chrome.storage.session.get("currentNote");
-					
-					if( currentNote.currentNote && this.isJsonable( currentNote.currentNote ) ){
-						//console.log( "returning", this.#password );
-						currentNote 		= JSON.parse( currentNote.currentNote );
-					} else {
-						return false;
-					}
-				}
-				 
-			} else {
-				currentNote 	= JSON.parse( this.s.currentNote );
-			}
-			
-			if( ! this.#password ){
-				return false;
-			}
-			
-			//////alert("checks 2");
-			
-			let persistentNote = await this.resolvePersistentData( "currentNote", "userNotes", false );
-			
-			if( this.isJsonable( persistentNote ) )
-				persistentNote = JSON.parse( persistentNote );
-			
-			
-			if( currentNote.transTime < persistentNote.transTime && currentNote.noteAddress == persistentNote.noteAddress )
-				currentNote 		= JSON.parse( JSON.stringify( persistentNote ));
-			
-			var string 		= 	this.#password;
-			let note 			= Object.assign( this.#note ?? {} );
-			this.#note 			= null;			
-			let pass 			= await this.hashed( string );
-			let testType 		= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD"));
-											
-			this.blockID 		= currentNote.blockID;
-			let stored 			= await window.navigator.storage.getDirectory("scriptStorage", {create: true}).catch( error =>{this.errorMessage( error.toString() );  return false;}), file, text;
-			
-			if( funcUp == "exchangeCredits" || ! this.currentNote ){
-				
-				this.#currentNote 		= await this.getCurrentExchangeNote( currentNote.noteType );			
-				
-				if( ! this.#currentNote ){
-					//////alert("checks 2");
-					let block 			= await this.getTransBlock(1, {blockID: currentNote.blockID});
-					
-					if( ! block.length ){
-						this.errorMessage("this note does note seem to be valid: " + currentNote.noteAddress + " Can't get current Note ");
-						return false;					
-					}
-					
-					if( window.navigator.onLine && this.#fiatCurrencies[ testType ] ){
-						let motherKeys 		= await this.#generateMotherKeys();
-						this.#currentNote					= JSON.parse( JSON.stringify( this.defaultBlock.exchangeNote ) );
-						this.#currentNote.noteType 			= currentNote.noteType;
-						this.#currentNote.withdrawAccount 	= {accountType: "BTC", accountDetails: this.#ScriptbankAccounts[ Math.round( Math.random() * this.#ScriptbankAccounts.length ) ]};
-						
-						//console.log( motherKeys );
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( motherKeys.noteAddresses[ currentNote.noteType ], id );
-						this.#currentNote.motherKey 		= await this.getPublicKey(id);
-						this.#currentNote.creditType 		= "fiat";
-						const servers 						= await this.getNoteServers(currentNote.noteType);
-						//console.log("Block is not true, reverting back to Scriptbank default fiat");
-						//await this.createAlert("checn");
-						//calculating the exchange IDs
-						this.#currentNote.noteServer 		= servers.url;
-						this.#currentNote.noteKey 			= servers.key;
-						privKey 			= motherKeys.noteAddresses[ currentNote.noteType ];
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( privKey, id );
-						pubKey 				= await this.getPublicKey(id);
-						this.#currentNote.exchangeID 	= pubKey;
-						this.#currentNote.noteSecret  	= privKey;
-						this.#currentNote.exchangeKey	= privKey;
-						this.#currentNote.noteAddress 	= pubKey;
-						var string = "SCRIPTBANKFIATEXCHANGEWALLET";
-						this.#salted 					= true;
-						this.#currentNote.walletID 		= await this.hashed( string );
-						privKey 		= motherKeys.budgetIDS[ currentNote.noteType ];
-						await this.setPrivateKey( privKey, id );
-						this.#currentNote.budgetID 		= await this.getPublicKey(id);
-						this.#currentNote.motherType 	= "SBCRD";
-						
-						let agreement 				=  this.budgetConfig;
-					
-						agreement.name 			= this.#fiatCurrencies[ testType ] + " Scriptbill Credit";
-						
-						//the bond units should be preset but can be updated anytime the
-						//creator wishes.
-						//exchange market sells bond instead of credit when there is no credit in the exchange market.
-						agreement.value 		= parseFloat( Math.round( Math.random() * 10000000000 ) );
-						
-						//other details of the agreement must be set.
-						//the exchange note remains at the this.#currentNote global variable.
-						agreement.budgetCredit 		= currentNote.noteType;
-						agreement.max_exec			= "none";
-						agreement.budgetType 		= "governmental";
-						agreement.stockID 			= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD") ) + "BND";
-						let privKey;
-						
-						privKey 						= motherKeys[ 'noteAddresses' ][ `${testType}CRD` ];
-						await this.setPrivateKey( privKey, id );
-						currentNote.noteSecret 			= privKey;
-						currentNote.noteAddress 		= await this.getPublicKey(id);
-						currentNote.budgetID 			= motherKeys['budgetIDS'][`${testType}CRD`];
-						
-						if( ! currentNote.noteBudgets )
-							currentNote.noteBudgets = [];
-						
-						this.#isExchangeMarketMining 	= true;
-						this.#note 						= JSON.parse( JSON.stringify( currentNote ));
-						
-						let budget  					= await this.createScriptbillBudget( agreement, currentNote );
-						//console.log( budget, JSON.stringify( budget ));
-						//await this.createAlert("Check Budget");					
-						this.#isExchangeMarketMining 	= false;
-						
-						/* //console.log( "budget block: " + budget, " type: " + typeof budget, "stringified: " + JSON.stringify( budget ) );
-						await this.createAlert( "check Budget" ); */
-						this.response 					= JSON.parse( JSON.stringify( budget ) );
-						
-						if( budget && budget.blockID && budget.transType && budget.transType == "CREATEBUDGET" ){
-							this.defaultBlock.exBlockID 		= budget.blockID;
-							this.defaultBlock.exFormerBlockID 	= budget.formerBlockID;
-							this.defaultBlock.exNextBlockID 	= budget.nextBlockID;
-							this.defaultBlock.budgetID 			= budget.budgetID;
-						} else {
-							this.errorMessage("budget block for " + currentNote.noteType + " Exchange Market Was Not Successfully Created!!!");
-							return false;
-						}
-					
-					}
-					try {
-						if( ! this.#currentNote )
-							this.#currentNote 		= JSON.parse( JSON.stringify( block[0].exchangeNote ));
-					} catch(e){
-						console.error(e);
-						this.errorMessage(" Can't get current note from current note's block: " + currentNote.noteAddress );
-						return false;
-					}
-				}
-			}
-			else {
-				this.#currentNote = JSON.parse( JSON.stringify( this.currentNote ));
-				delete this.currentNote;
-			}
-			
-			//this shows that the keys weren't encrypted...a bad practice though because it exposes the privatekeys in the note.
-			if( typeof currentNote.profitKeys == 'object' && typeof currentNote.noteBudgets == 'object' && typeof currentNote.noteProducts == 'object' && typeof currentNote.noteSubs == 'object' && typeof currentNote.agreements == 'object' ) {
-				
-				let realNote 	= JSON.parse( JSON.stringify( note ));
-				this.#note 		= null;
-				delete realNote.noteSign;
-				delete realNote.noteHash;
-				delete realNote.transHash;
-				
-				var string 		= JSON.stringify( realNote );
-				this.#noteHASH 	= await this.hashed( string );
-				this.#note = JSON.parse( JSON.stringify( currentNote ));
-				return currentNote;
-			}
-			
-			for( key in currentNote ){
-				note_data = currentNote[ key ];
-				
-				if( key == 'noteSecret' ){
-					currentNote.noteSecret = this.decrypt( note_data, pass );
-					//await file.remove();
-				}
-				else if( key == 'budgetID' ){
-					if( ! this.saveOnNote ){
-						file 					= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 					= await file.getFile();
-						text					= await file.text();
-						
-						decrypted 				= this.decrypt( text, pass );
-						currentNote.budgetID 	=  decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.budgetID 	=  decrypted;
-					}
-					
-					//await file.remove();
-				}
-				else if( key == 'blockKey' ) {
-					currentNote.blockKey = this.decrypt( note_data, pass );
-				}
-				else if( key == 'profitKeys' ) {
-					if( ! this.saveOnNote ){
-						file 					= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 					= await file.getFile();
-						text					= await file.text();
-						
-						decrypted 				= this.decrypt( text, pass );
-						currentNote.profitKeys 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.profitKeys 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();
-				}
-				else if( key == 'noteProducts' ){
-					if( ! this.saveOnNote ){
-						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 						= await file.getFile();
-						text						= await file.text();
-						
-						decrypted 					= this.decrypt( text, pass );
-						currentNote.noteProducts 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.noteProducts 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();					
-				}
-				else if( key == 'noteBudgets' ){
-					if( ! this.saveOnNote ){
-						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 						= await file.getFile();
-						text						= await file.text();
-						
-						decrypted 					= this.decrypt( text, pass );
-						currentNote.noteBudgets 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.noteBudgets 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();
-				}
-				else if( key == 'agreements' ){
-					if( ! this.saveOnNote ){
-						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 						= await file.getFile();
-						text						= await file.text();
-						
-						decrypted 					= this.decrypt( text, pass );
-						currentNote.agreements 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.agreements 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();
-				}
-				else if( key == 'noteSubs' ){
-					if( ! this.saveOnNote ){
-						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 						= await file.getFile();
-						text						= await file.text();
-						
-						decrypted 					= this.decrypt( text, pass );
-						currentNote.noteSubs 		= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.noteSubs 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();
-				}
-				else if( key == 'unfulfilled' ){
-					if( ! this.saveOnNote ){
-						file 						= await stored.getFileHandle( note_data.toString().replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-						if( ! file ) continue;
-						
-						file 						= await file.getFile();
-						text						= await file.text();
-						
-						decrypted 					= this.decrypt( text, pass );
-						currentNote.unfulfilled 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					} else {
-						decrypted 				= this.decrypt( note_data, pass );
-						currentNote.unfulfilled 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
-					}
-					
-					//await file.remove();
-				}
-			}
-			//console.log( "CURRENT NOTE GOTTEN: " + JSON.stringify( currentNote ), "TYPEOF: " + typeof currentNote );
-			
-			delete currentNote.noteHash;
-			delete currentNote.transHash;
-			delete currentNote.noteSign;
-			var string = JSON.stringify( currentNote );
-			this.#note 		= null;
-			this.#noteHASH	= await this.hashed( string );
-			this.#note = JSON.parse( JSON.stringify( currentNote ));
-			return this.#note;
-		} catch(e){
-			this.errorMessage(e.toString());
-			console.error(e);
-			return false;
-		}
-	}
-	
-	static async #generateMotherKeys( noteType = false ){		
-		
-		let type, retype, currency, block, motherKeys;
-		
-		try{
-			if( this.motherKeysURL ){
-				motherKeys = await fetch(this.motherKeysURL).then( resp =>{
-					return resp.text();
-				}).then( keys =>{
-					if( this.isJsonable( keys ) )
-						keys = JSON.parse( keys );
-					else 
-						keys = false;
-					
-					return keys;
-				});
-			} else {
-				motherKeys = await fetch('/mothers.json').then( resp =>{
-					return resp.text();
-				}).then( keys =>{
-					if( this.isJsonable( keys ) )
-						keys = JSON.parse( keys );
-					else 
-						keys = false;			
-					
-					return keys;
-				});
-			}
-				
-			if( motherKeys && motherKeys.noteAddresses ){
-				this.#motherKeys 	= JSON.parse( JSON.stringify( motherKeys ) );
-				return this.#motherKeys;
-			} else {
-				motherKeys = await fetch(this.#default_scriptbill_server + '/mothers.json').then( resp =>{
-					return resp.text();
-				}).then( keys =>{
-					if( this.isJsonable( keys ) )
-						keys = JSON.parse( keys );
-					else 
-						keys = false;
-					return keys;
-				});
-				if( motherKeys )
-					this.#motherKeys 	= JSON.parse( JSON.stringify( motherKeys ) );
-				
-				return this.#motherKeys;
-			}			
-		} catch(e) {
-			
-			motherKeys = await fetch(this.#default_scriptbill_server + 'mothers.json').then( resp =>{
-					return resp.text();
-				}).then( keys =>{
-					//console.log( keys );
-					if( this.isJsonable( keys ) )
-						keys = JSON.parse( keys );
-					else 
-						keys = false;
-					
-					return keys;
-				});
-				
-			if( motherKeys && motherKeys.noteAddresses ){
-				this.#motherKeys 		= JSON.parse( JSON.stringify( motherKeys ) );
-				return this.#motherKeys;
-			} else {
-				this.errorMessage("Mother Keys Not Found....Generating Default Keys For Scriptbank Exchange Notes.");
-				if( ! this.#motherKeys ){
-					this.#motherKeys = {};
-				
-					this.#motherKeys.noteAddresses = {};
-					this.#motherKeys.budgetIDS		= {};
-				} else {
-					if( Object.keys( this.#motherKeys ).length >= Object.keys( this.#fiatCurrencies ) ){
-						if( noteType && this.#motherKeys[ noteType ] ){
-							return this.#motherKeys[ noteType ];
-						}
-						return this.#motherKeys;
-					}				
-				}
-				
-				let note = JSON.parse( JSON.stringify( this.#note ));
-						
-				for( type in this.#fiatCurrencies ){
-					
-					setTimeout( async (type)=>{
-						retype 			= type + "CRD";
-						this.noteTypeS 	= retype;
-						block       	= await this.getTransBlock(1);
-						currency 		= this.#fiatCurrencies[ type ];
-						this.#motherKeys[ retype ] = await this.generateKey(0, true);
-						
-						/* var string = "SCRIPTBANKCREDITNOTE" + currency;
-						var string = await this.hashed( string ); */
-						if( ! this.#motherKeys.budgetIDS )
-							this.#motherKeys.budgetIDS = {};
-						
-						this.#motherKeys.budgetIDS[retype] 		= await this.generateKey(0, true);
-						
-						//assuring the settin of noteAddresses
-						if( ! this.#motherKeys.noteAddresses )
-							this.#motherKeys.noteAddresses  = {};
-						
-						if( block && block[0] && block[0].exchangeNote && block[0].blockID && block[0].exchangeNote.exchangeKey ){
-							this.#motherKeys.noteAddresses[ retype ] = block[0].exchangeNote.exchangeKey;
-							this.#isExchangeMarketMining = true;
-							formerBlock = JSON.parse( JSON.stringify( block ));
-							var id 				= await this.generateKey(10);
-							await this.setPrivateKey( this.#motherKeys[ retype ], id );
-							formerBlock.exchangeNote.motherKey = await this.getPublicKey(id);
-							await this.setPrivateKey( this.#motherKeys.budgetIDS[ retype ], id );
-							formerBlock.exchangeNote.budgetID = await this.getPublicKey(id, true);
-							this.#note = JSON.parse( JSON.stringify( block[0].exchangeNote ));
-							this.#note.noteAddress = block[0].exchangeNote.exchangeID;
-							this.#note.noteSecret = block[0].exchangeNote.exchangeKey;
-							this.#note.noteType 	= retype;
-							let details 		= JSON.parse( JSON.stringify( this.defaultBlock ));
-							details.transType = "UPDATE";
-							details.transValue = 0;
-							await this.generateScriptbillTransactionBlock(details);							
-						}						
-						else				
-							this.#motherKeys.noteAddresses[ retype ] = await this.generateKey(0, true);
-						
-						
-						
-						/* var string 	= "SCRIPTBANKCREDITBUDGET" + currency.toUpperCase();
-						var string 	= await this.hashed( string ); */
-						
-					}, 2000, type );
-					
-				}
-				setTimeout( ()=>{
-					this.download( JSON.stringify( this.#motherKeys ), 'mothers.json' );
-				},(( Object.keys( this.#fiatCurrencies).length * 2000 ) + 5000 ) );
-					
-				
-			}
-		}
-		
-		if( noteType && this.#motherKeys[ noteType  ] )
-			return this.#motherKeys[ noteType ];
-		
-		return this.#motherKeys;
-	}
 	
 	static async checkStorage(){
 		let session 		= await window.navigator.storage.getDirectory("sessionStorage", {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
@@ -7034,17 +7548,16 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 							
 				note_data = note[ key ];
 				if( typeof note_data == "string" )
-					data 					= this.encrypt( note_data, pass );
+					data 					= await this.encrypt( note_data, pass );
 				
 				else 
-					data 					= this.encrypt( JSON.stringify( note_data ), pass );
-				
+					data 					= await this.encrypt( JSON.stringify( note_data ), pass );
+				console.log("data: ", data );
 				if( key == 'noteSecret' ){
 					currentNote.noteSecret = data;
 					//currentNote.noteSecret = this.encrypt( note_data, pass );
 				} 
 				else if( key == 'budgetID' && note_data && note_data.length == 772 && typeof note_data == "string" ){
-					data 				= await this.encrypt(note_data, pass);
 					var id = await this.generateKey(10);
 					await this.setPrivateKey( note_data, id );					
 					if( ! this.saveOnNote ){
@@ -8323,8 +8836,8 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		
 		this.publicKey[id] = key;
 
-		if( this.privateKey && this.privateKey[id]){
-			this.privateKey[id] = undefined;
+		if( this.#privateKeys && this.#privateKeys[id]){
+			this.#privateKeys[id] = undefined;
 		}
 	}
 	
@@ -8332,18 +8845,18 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 		//console.log("setPrivateKey running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] = "setPrivateKey";
 		
-		if( ! this.privateKey || typeof this.privateKey != "object" )
-			this.privateKey	= {};
+		if( ! this.#privateKeys || typeof this.#privateKeys != "object" )
+			this.#privateKeys	= {};
 		
-		this.privateKey[id] = key;	
+		this.#privateKeys[id] = key;	
 	}
 	
 	static async getPrivateKey(id = ""){
 		//console.log("getPrivateKey running "+ this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "getPrivateKey";
 		try {
-			if( this.privateKey && this.privateKey[id] )
-				return this.privateKey[id];
+			if( this.#privateKeys && this.#privateKeys[id] )
+				return this.#privateKeys[id];
 			
 			else{
 							
@@ -8375,12 +8888,12 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 			if( typeof this.publicKey == "string" )
 				this.publicKey = {};
 			
-			if( this.privateKey && this.privateKey[id]){			
+			if( this.#privateKeys && this.#privateKeys[id]){			
 				if( ! isSign )
-					this.publicKey[id] 	= this.privateKey[id].slice( 343, 514 );
+					this.publicKey[id] 	= this.#privateKeys[id].slice( 343, 514 );
 				
 				else
-					this.publicKey[id] 	= this.privateKey[id].slice( 64, this.privateKey[id].length );
+					this.publicKey[id] 	= this.#privateKeys[id].slice( 64, this.#privateKeys[id].length );
 				
 				return this.publicKey[id];
 			}
@@ -8390,19 +8903,19 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 			//generate a public key if none is found.
 			else {
 				
-				if( typeof this.privateKey == "string" )
-					this.privateKey = {};
+				if( typeof this.#privateKeys == "string" )
+					this.#privateKeys = {};
 				
 				if( typeof this.publicKey == "string" )
 					this.publicKey = {};
 				
-				this.privateKey[id] = await this.generateKey( 50, true, isSign );				
+				this.#privateKeys[id] = await this.generateKey( 50, true, isSign );				
 				
 				if( ! isSign )
-					this.publicKey[id] 	= this.privateKey[id].slice( 343, 514 );
+					this.publicKey[id] 	= this.#privateKeys[id].slice( 343, 514 );
 				
 				else
-					this.publicKey[id] 	= this.privateKey[id].slice( 64, this.privateKey[id].length );
+					this.publicKey[id] 	= this.#privateKeys[id].slice( 64, this.#privateKeys[id].length );
 				
 				return this.publicKey[id];
 			}
@@ -8819,7 +9332,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 	}
 	
 	static async desalt( data, loop = 100 ){
-		if( ! this.privateKey ) return data;
+		if( ! this.#privateKeys ) return data;
 		
 		this.publicKey 		= await this.getPublicKey();
 		
@@ -9007,7 +9520,7 @@ static Base64 = {
 		
 				
 		if( privateKey && data && privateKey.length == 772 ){
-			//console.log( "privateKey key gotten: " + this.privateKey );
+			//console.log( "privateKey key gotten: " + this.#privateKeys );
 			try {
 				
 				data 		= JSON.parse( this.Base64.decode( data ) );
@@ -11538,6 +12051,8 @@ static Base64 = {
 	static async saveBlock(block, client) {
 		try {
 
+			const nz = (v) => (v === "" || v === undefined ? null : v);
+
 			// ── DEBUG: confirm which Supabase instance is receiving the data ──
 			console.log("[saveBlock] Supabase URL:", client.supabaseUrl ?? client.rest?.url ?? "unknown");
 			console.log("[saveBlock] blockID:", block.blockID);
@@ -11546,9 +12061,9 @@ static Base64 = {
 			// 1. BLOCKS  (match on blockID, productBlockID or exBlockID)
 			// ============================================================
 			const blockPayload = {
-				"blockID"               : block.blockID,
-				"formerBlockID"         : block.formerBlockID,
-				"nextBlockID"           : block.nextBlockID,
+				"blockID"               : nz(block.blockID),
+				"formerBlockID"         : nz(block.formerBlockID),
+				"nextBlockID"           : nz(block.nextBlockID),
 				"noteHash"              : block.noteHash,
 				"transHash"             : block.transHash,
 				"realHash"              : block.realHash,
@@ -11567,9 +12082,9 @@ static Base64 = {
 				"recipient"             : block.recipient,
 				"referenceID"           : block.referenceID,
 				"referenceKey"          : block.referenceKey,
-				"splitID"               : block.splitID,
-				"walletHASH"            : block.walletHASH,
-				"formerWalletHASH"      : block.formerWalletHASH,
+				"splitID"               : nz(block.splitID),
+				"walletHASH"            : nz(block.walletHASH),
+				"formerWalletHASH"      : nz(block.formerWalletHASH),
 				"walletSign"            : block.walletSign,
 				"blockKey"              : block.blockKey,
 				"blockSign"             : block.blockSign,
@@ -11586,12 +12101,13 @@ static Base64 = {
 				"productID"             : block.productID,
 				"agreement"             : block.agreement,
 				"exchangeNote"          : block.exchangeNote,
-				"exBlockID"             : block.exBlockID,
-				"exNextBlockID"         : block.exNextBlockID,
-				"exFormerBlockID"       : block.exFormerBlockID,
-				"productBlockID"        : block.productBlockID,
-				"productNextBlockID"    : block.productNextBlockID,
-				"productFormerBlockID"  : block.productFormerBlockID,
+				"exBlockID"             : nz(block.exBlockID),
+				"exNextBlockID"         : nz(block.exNextBlockID),
+				"exFormerBlockID"       : nz(block.exFormerBlockID),
+				"productBlockID"        : nz(block.productBlockID),
+				"productNextBlockID"    : nz(block.productNextBlockID),
+				"productFormerBlockID"  : nz(block.productFormerBlockID),
+				"raw"					: block
 			};
 
 			// Priority order: blockID, then productBlockID (if present), then exBlockID
@@ -12999,6 +13515,7 @@ static Base64 = {
 	}
 
 	static async verifyExchangeBlock( response ) {
+		return response;
 		const exchangeID = response.exBlockID;
 		const blocks 	= await this.getTransBlock(-1, {exBlockID: exchangeID});
 
@@ -13040,6 +13557,7 @@ static Base64 = {
 	}
 
 	static async verifyProductBlock( response ) {
+		return response;
 
 		if( ! response.productNote ) return response;
 
@@ -13084,138 +13602,651 @@ static Base64 = {
 	}
 	
 	
-	static async #rejectResponse( resp, response = null ){
-		//console.log("#rejectResponse running " + this.funcUp[ this.funcUp.length]);
-		this.funcUp[ this.funcUp.length] = "#rejectResponse";
-		
-		if( ! this.response && ! response ) return;
-		
-		//await this.createAlert("rejecting response " + resp );
-		
+	// ───────────────────────────────────────────────────────────────
+	// Rejected-block registry (prevents re-acceptance and rebroadcast loops)
+	// ───────────────────────────────────────────────────────────────
+	static #rejectClients = new Map();
+
+	static #rejectedStore() {
+		try { return JSON.parse(this.l.scriptbillRejected || "{}"); }
+		catch (_) { return {}; }
+	}
+
+	static #markRejected(blockID, reason) {
+		const store = this.#rejectedStore();
+		const firstTime = !store[blockID];
+		store[blockID] = { reason, time: Date.now() };
+
+		const keys = Object.keys(store);
+		if (keys.length > 5000) {
+			keys.sort((a, b) => store[a].time - store[b].time)
+				.slice(0, keys.length - 5000)
+				.forEach((k) => delete store[k]);
+		}
+		this.l.scriptbillRejected = JSON.stringify(store);
+		return firstTime;
+	}
+
+	static isRejectedBlock(blockID) {
+		return !!(blockID && this.#rejectedStore()[blockID]);
+	}
+
+	static #escapeHTML(str) {
+		return String(str).replace(/[&<>"']/g, (c) => ({
+			"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+		}[c]));
+	}
+
+	// ───────────────────────────────────────────────────────────────
+	// Supabase helpers
+	// ───────────────────────────────────────────────────────────────
+	static async #dbDelete(client, table, column, value) {
+		const { error, count } = await client
+			.from(table)
+			.delete({ count: "exact" })
+			.eq(column, value);
+
+		if (error) {
+			if (!/does not exist|relation/i.test(error.message || "")) {
+				this.errorMessage(`Reject: delete from ${table} failed: ${error.message}`);
+			}
+			return 0;
+		}
+		return count ?? 0;
+	}
+
+	// Servers to clean: the exchange server YOU trust for this credit type,
+	// the servers named in the block, and the default server.
+	static async #clientsForBlock(response) {
+		const out = [];
+		if (typeof supabase === "undefined") return out;
+
+		const add = (url, key, label) => {
+			if (typeof url !== "string" || typeof key !== "string") return;
+			url = url.trim(); key = key.trim();
+			if (!/^https:\/\//.test(url) || !key) return;
+			const id = url + "|" + key;
+			if (!this.#rejectClients.has(id)) {
+				try { this.#rejectClients.set(id, supabase.createClient(url, key)); }
+				catch (_) { return; }
+			}
+			if (!out.some((o) => o.id === id)) out.push({ id, label, client: this.#rejectClients.get(id) });
+		};
+
 		try {
-			
-			if( ! response || ! response.blockID )
-				response = JSON.parse( JSON.stringify( this.response ) );
-			
-			
-			if( this.#note && response.blockID == this.#note.blockID  ){
-				let alerted = localStorage.alerted;
-				let local   = ( ( Scriptbill.s.currentNote && this.isJsonable( Scriptbill.s.currentNote ) ) ? JSON.parse( Scriptbill.s.currentNote ) : {} );
-				
-				if( ! alerted )
-					alerted = [];
-				
-				else 
-					alerted = JSON.parse( alerted );
-				
-				if( ! alerted.includes( resp ) ) {
-					localStorage.alerted 		= JSON.stringify( alerted );
-				
-					if( this.alertDetails )
-						await this.createAlert("Transaction Incomplete!!! Reason: " + resp );
-					
-					else{
-						this.errorMessage("Transaction Incomplete!!! Reason: " + resp);
-						//await this.createAlert("check Response" );
-					}
-				}
-				//deleting the data
-				 
-				try { 
-					let dir 				= await window.navigator.storage.getDirectory("scriptStorage", {create:true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-					if( ! dir ){
-						this.errorMessage("Couldn't Initialize Local Storage. You May Want to Change Browser Where Your Scriptbill is Installed");
-						return false;
-					}
-					
-					let userDirectory 		= await dir.getDirectoryHandle(this.#note.noteAddress, {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-							
-					let file 				= await userDirectory.getFileHandle( response.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-					let doNotDelete = false;
-					
-					if( resp.includes("No Former Block Found For This Block") ){
-						let formerBlock = await userDirectory.getFileHandle( response.formerBlockID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						
-						if( formerBlock ){
-							let block = await formerBlock.getFile();
-							block 		= await block.text();
-							block 		= this.isJsonable( block ) ? JSON.parse( block ): false;
-							
-							if( block && block.blockID )
-								doNotDelete = true;
-						}
-					}
-					let scriptNote			= await userDirectory.getFileHandle( response.formerBlockID.replaceAll(/[^a-zA-Z0-9]/g, "_") + "_note", {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-					
-					if( scriptNote ){
-						let noteFile = await scriptNote.getFile();
-						let text 	= await noteFile.text();
-						
-						if( text && this.isJsonable( text ) ){
-							this.s.currentNote = text;
-						}
-					}
-					
-					if( doNotDelete ) return;
-					
-					//console.log("deleting...");
-					userDirectory.removeEntry( response.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_") );
-					userDirectory.removeEntry(  response.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_") + "_note" );
-									
-					
-					let currentBlock 		= JSON.parse( this.l[this.#note.noteAddress + "_current_block"] );
-					
-					if( currentBlock.blockID == response.blockID ){
-						file 				= await userDirectory.getFileHandle( response.formerBlockID, {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						
-						if( ! file ){
-							//.replaceAll(/[^a-zA-Z0-9]/g, "_")
-							file 				= await userDirectory.getFileHandle( response.formerBlockID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: false}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						}
-						
-						if( file ){
-							let block 	= await file.getFile();
-							block 		= await block.text();
-							this.l[this.#note.noteAddress + "_current_block"] = block;
-						}
-					}
-					/* details 		= JSON.parse( JSON.stringify( response ));
-					details.transType = "UPDATE";
-					details.transValue = 0;
-					this.#note.blockID 		= response.formerBlockID;
-					await this.generateScriptbillTransactionBlock(); */
-				} catch(e){
-					console.error(e);
-					this.errorMessage( e.toString());
-				}
-			} else {
-				//console.log("Random Transaction Incomplete!!! Reason: " + resp + ". TransID: " + response.blockID );
-			}
-			var id 				= await this.generateKey(10);
-			await this.setPublicKey( response.blockKey, id );
-			let blockID 		= response.blockID;
-			let url 			= response.noteServer;
-			
-			if( this.l[blockID] ) {
-				delete this.l[blockID];
-			}
-			
-			await this.deletePersistentData( blockID );
-			
-			response = this.encrypt( JSON.stringify({responseID: blockID, code: resp}), this.publicKey[id] );			
-			url = this.#default_scriptbill_server;
-			//console.log("Sending the response to the server....");
-			await this.getData(['data', 'reject'], [response, blockID], url);
-		} catch(e){
-			console.error(e);
-			this.errorMessage(e.toString());
+			const trusted = await this.getCurrentExchangeNote(response.noteType);
+			if (trusted) add(trusted.noteServer, trusted.noteKey, "exchange (trusted)");
+		} catch (_) {}
+
+		if (response.exchangeNote) add(response.exchangeNote.noteServer, response.exchangeNote.noteKey, "exchange (block)");
+		if (response.productNote)  add(response.productNote.noteServer,  response.productNote.noteKey,  "product");
+		if (typeof response.noteServer === "string" && response.noteServer.includes(" - ")) {
+			const [u, k] = response.noteServer.split(" - ");
+			add(u, k, "note server");
+		}
+
+		const main = this.createClient();
+		if (main && !out.some((o) => o.client === main)) out.push({ id: "default", label: "default", client: main });
+		return out;
+	}
+
+	// Latest non-rejected block (other than the bad one) matching filters
+	static async #latestOtherBlock(client, filters, transTypes, excludeID) {
+		let q = client.from("blocks").select("*");
+		for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+		if (transTypes && transTypes.length) q = q.in("transType", transTypes);
+
+		const { data, error } = await q
+			.neq("blockID", excludeID)
+			.order("transTime", { ascending: false })
+			.limit(10);
+
+		if (error) {
+			this.errorMessage("Reject: lookup failed: " + error.message);
+			return null;
+		}
+		return (data || []).find((b) => b && b.blockID && !this.isRejectedBlock(b.blockID)) || null;
+	}
+
+	// Find the parent block of `response` (local first, then remote)
+	static async #findPreviousBlock(response, clients = []) {
+		if (!response || !response.blockID) return null;
+		const nextID = await this.hashed(response.blockID, response.lastSalt ?? "", response.lastFormular ?? "");
+
+		const local = await this.getDataPersistently("nextBlockID", nextID).catch(() => null);
+		const localHit = Array.isArray(local) ? local.find((b) => b && b.blockID) : null;
+		if (localHit) return localHit;
+
+		for (const { client } of clients) {
+			const { data } = await client.from("blocks").select("*").eq("nextBlockID", nextID).limit(1);
+			if (data && data[0]) return data[0];
+		}
+		return null;
+	}
+
+	// ───────────────────────────────────────────────────────────────
+	// Rollback, local delete, remote delete, broadcast
+	// ───────────────────────────────────────────────────────────────
+	static async #rollbackOwnNote(response, reason, clients) {
+		const noteAddress = this.#note.noteAddress;
+
+		const message = "Transaction Incomplete!!! Reason: " + reason;
+		if (this.alertDetails) await this.createAlert(this.#escapeHTML(message));
+		else this.errorMessage(message);
+
+		const prev = await this.#findPreviousBlock(response, clients);
+		if (!prev) {
+			this.errorMessage("Reject: could not find your previous block to roll back to. Log in your last downloaded note.");
 			return false;
+		}
+
+		// setCurrentNote() saves the note state after each block as "<blockID>_note"
+		const snapshot = await this.getDataPersistently(
+			prev.blockID.replaceAll(/[^A-Za-z0-9]/g, "_") + "_note", noteAddress, false
+		).catch(() => null);
+
+		if (!snapshot || !this.isJsonable(snapshot)) {
+			this.errorMessage("Reject: no saved note state for block " + prev.blockID);
+			return false;
+		}
+
+		this.s.currentNote = snapshot;
+		if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.session) {
+			await chrome.storage.session.set({ currentNote: snapshot });
+		}
+		await this.savePersistently(JSON.parse(snapshot), "userNotes", "currentNote");
+		this.l[noteAddress + "_current_block"] = JSON.stringify(prev);
+		this.#note = await this.#getCurrentNote();
+		return true;
+	}
+
+	static async #deleteBlockLocally(response) {
+		const blockID = response.blockID;
+		const safeID = blockID.replaceAll(/[^a-zA-Z0-9]/g, "_");
+
+		delete this.l[blockID];
+		for (const k of ["currentBlock", "processedBlock", "createBlock", "lastRunBlock"]) {
+			if (typeof this.l[k] === "string" && this.l[k].includes(blockID)) delete this.l[k];
+		}
+		try {
+			const v = JSON.parse(this.l.scriptbillVerdicts || "{}");
+			delete v[blockID];
+			this.l.scriptbillVerdicts = JSON.stringify(v);
+		} catch (_) {}
+
+		await this.deletePersistentData(blockID).catch(() => {});
+
+		if (this.#note && this.#note.noteAddress) {
+			const curKey = this.#note.noteAddress + "_current_block";
+			if (typeof this.l[curKey] === "string" && this.l[curKey].includes(`"blockID":"${blockID}"`)) delete this.l[curKey];
+
+			const root = await navigator.storage.getDirectory().catch(() => null);
+			if (root) {
+				const dirs = [
+					this.#note.noteAddress,
+					this.#note.noteAddress.replaceAll(/[^a-zA-Z0-9]/g, "_") + "_connected_block",
+				];
+				for (const dirName of dirs) {
+					const dir = await root.getDirectoryHandle(dirName, { create: false }).catch(() => null);
+					if (!dir) continue;
+					for (const name of [safeID, safeID + "_note", blockID]) {
+						await dir.removeEntry(name).catch(() => {});
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	// Restore an exchange/product note row that the bad block was the last to write
+	static async #restoreMarketNote(client, response, field, report) {
+		const bad = response[field];
+		if (!bad || !bad.exchangeID) return;
+
+		const { data: rows } = await client
+			.from("exchange_notes").select("*")
+			.eq("exchangeID", bad.exchangeID).limit(1);
+		const row = rows && rows[0];
+
+		if (row) {
+			const same = ["exchangeValue", "demandValue", "noteValue", "motherValue"]
+				.every((k) => String(row[k] ?? "") === String(bad[k] ?? ""));
+			if (!same) return; // someone wrote after the bad block; leave it alone
+		}
+
+		// candidates: local blocks (carry productNote) + remote blocks (carry exchangeNote)
+		const candidates = [];
+		const localKey = field === "exchangeNote" ? "noteType" : "productID";
+		const localVal = field === "exchangeNote" ? response.noteType : response.productID;
+		if (localVal) {
+			const local = await this.getDataPersistently(localKey, localVal).catch(() => null);
+			if (Array.isArray(local)) candidates.push(...local);
+		}
+		if (field === "exchangeNote") {
+			const { data } = await client
+				.from("blocks").select("*")
+				.eq("exchangeNote->>exchangeID", bad.exchangeID)
+				.neq("blockID", response.blockID)
+				.order("transTime", { ascending: false })
+				.limit(10);
+			candidates.push(...(data || []));
+		}
+
+		const good = candidates
+			.filter((b) => b && b.blockID && b.blockID !== response.blockID &&
+				!this.isRejectedBlock(b.blockID) && b[field] && b[field].exchangeID === bad.exchangeID)
+			.sort((a, b) => parseInt(b.transTime) - parseInt(a.transTime))[0];
+
+		if (!good) {
+			// the bad block created this market row; remove it
+			if (row) await this.#dbDelete(client, "exchange_notes", "exchangeID", bad.exchangeID);
+			report.restored.push(field + ":removed");
+			return;
+		}
+
+		await this.saveRow(client, "exchange_notes", "exchangeID", bad.exchangeID,
+			this.buildExchangeNotePayload(good[field]));
+		report.restored.push(field);
+
+		const cacheKey = (field === "exchangeNote" ? response.noteType : bad.noteType) + "ExchangeNote";
+		try {
+			const cached = this.l[cacheKey] ? JSON.parse(this.l[cacheKey]) : null;
+			if (cached && cached.exchangeID === bad.exchangeID) {
+				this.l[cacheKey] = JSON.stringify(good[field]);
+				this.l[cacheKey + "Time"] = good.transTime;
+			}
+		} catch (_) {}
+	}
+
+	static async #deleteBlockRemotely(response, clients) {
+		const results = [];
+
+		for (const { client, label } of clients) {
+			const r = { server: label, restored: [], deleted: 0, error: null };
+			try {
+				// 1. Re-point shared rows (one row per budgetID / productID / agreeID)
+				//    to the last valid block BEFORE deleting, so ON DELETE CASCADE
+				//    doesn't wipe a legitimate budget/product/agreement.
+				if (response.budgetID && ["CREATEBUDGET", "UPDATEBUDGET", "BUSINESS"].includes(response.transType)) {
+					const prev = await this.#latestOtherBlock(client, { budgetID: response.budgetID },
+						["CREATEBUDGET", "UPDATEBUDGET", "BUSINESS"], response.blockID);
+					if (prev) { await this.saveBlock(prev, client); r.restored.push("budget"); }
+				}
+				if (response.productID && ["CREATEPRODUCT", "UPDATEPRODUCT"].includes(response.transType)) {
+					const prev = await this.#latestOtherBlock(client, { productID: response.productID },
+						["CREATEPRODUCT", "UPDATEPRODUCT"], response.blockID);
+					if (prev) { await this.saveBlock(prev, client); r.restored.push("product"); }
+				}
+				const agreeID = response.agreement && typeof response.agreement === "object"
+					? response.agreement.agreeID : null;
+				if (agreeID) {
+					const prev = await this.#latestOtherBlock(client, { "agreement->>agreeID": agreeID },
+						null, response.blockID);
+					if (prev) { await this.saveBlock(prev, client); r.restored.push("agreement"); }
+				}
+
+				// 2. Market notes last (saveBlock above may have rewritten them)
+				await this.#restoreMarketNote(client, response, "exchangeNote", r);
+				await this.#restoreMarketNote(client, response, "productNote", r);
+
+				// 3. Delete children explicitly (in case FK cascade isn't present), then the block
+				for (const table of ["agreements", "adverts", "products", "budgets"]) {
+					await this.#dbDelete(client, table, "blockID", response.blockID);
+				}
+				r.deleted = await this.#dbDelete(client, "blocks", "blockID", response.blockID);
+			} catch (e) {
+				r.error = e && e.message ? e.message : String(e);
+				this.errorMessage(`Reject: cleanup on ${label} failed: ${r.error}`);
+			}
+			results.push(r);
+		}
+		return results;
+	}
+
+	static async #broadcastRejection(response, reason, clients) {
+		const msg = {
+			blockID   : response.blockID,
+			noteType  : response.noteType,
+			reason,
+			rejectedAt: this.currentTime(),
+			rejectedBy: this.#note ? this.#note.blockID : "",
+		};
+		for (const { client } of clients) {
+			const ch = client.channel("general");
+			try {
+				await new Promise((resolve, reject) => {
+					const t = setTimeout(() => reject("timeout"), 8000);
+					ch.subscribe((status) => {
+						if (status === "SUBSCRIBED") { clearTimeout(t); resolve(); }
+						else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") { clearTimeout(t); reject(status); }
+					});
+				});
+				await ch.send({ type: "broadcast", event: "block_rejected", payload: { text: JSON.stringify(msg) } });
+			} catch (_) {
+				// best effort
+			} finally {
+				try { client.removeChannel ? await client.removeChannel(ch) : await ch.unsubscribe(); } catch (_) {}
+			}
 		}
 	}
 
-	static async verifyData( response = false ){
+	// ───────────────────────────────────────────────────────────────
+	// #rejectResponse
+	// ───────────────────────────────────────────────────────────────
+	static async #rejectResponse(resp, response = null) {
+		this.funcUp[this.funcUp.length] = "#rejectResponse";
+
+		if (!response || !response.blockID) {
+			if (!this.response || !this.response.blockID) return false;
+			response = JSON.parse(JSON.stringify(this.response));
+		}
+
+		const blockID = response.blockID;
+		const reason  = typeof resp === "string" && resp ? resp : "Block rejected";
+		const report  = { blockID, reason, restoredNote: false, local: false, remote: [] };
+
+		try {
+			if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
+			const isOwn   = !!(this.#note && this.#note.blockID === blockID);
+			const clients = await this.#clientsForBlock(response);
+
+			// The network may simply lack our parent block: re-share instead of deleting.
+			if (isOwn && reason.includes("No Former Block Found")) {
+				const prev = await this.#findPreviousBlock(response, clients);
+				if (prev) {
+					this.shareData(false, prev);
+					this.shareData(false, response);
+					return report;
+				}
+			}
+
+			const firstTime = this.#markRejected(blockID, reason);
+
+			if (isOwn) report.restoredNote = await this.#rollbackOwnNote(response, reason, clients);
+			else this.successMessage(`Rejected block ${blockID}: ${reason}`);
+
+			report.local  = await this.#deleteBlockLocally(response);
+			report.remote = await this.#deleteBlockRemotely(response, clients);
+
+			if (firstTime) {
+				await this.#broadcastRejection(response, reason, clients);
+				// keep the old HTTP notification for servers that still use it
+				this.getData(["reject", "code"], [blockID, reason], this.#default_scriptbill_server)
+					.catch?.(() => {});
+			}
+		} catch (e) {
+			console.error(e);
+			this.errorMessage("Reject failed for " + blockID + ": " + e.toString());
+		} finally {
+			if (this.s.processingID) {
+				this.s.processingID = this.s.processingID.split(",").filter((id) => id !== blockID).join(",");
+			}
+		}
+		return report;
+	}
+
+		// ═══════════════════════════ VERIFICATION ═══════════════════════════
+	static async #verifyBlockHashes(response) {
+		const view = this.#txHashView(response);
+		const full = await this.#saltedHash(this.#canon(view), response.transSalt || null, response.transFormular || null);
+		if (response.transHash !== full.slice(0, full.length / 2)) return "block contents do not match its transHash";
+		if (response.blockHash !== await this.#saltedHash(full, response.transSalt || null, response.transFormular || null)) {
+			return "blockHash does not match";
+		}
+		if (!(await this.Verify(response.blockSign, response.blockKey, response.blockHash))) return "block signature is invalid";
+		return null;
+	}
+
+	static async #findParentBlock(response) {
+		const out = { parent: null, viaSplit: false };
+		if (!response || !response.blockID) return out;
+
+		const keys = [await this.#saltedHash(response.blockID, response.lastSalt || null, response.lastFormular || null)];
+		if (response.hashScheme !== 2) {
+			keys.push(await this.hashed(response.blockID, response.lastSalt ?? "", response.lastFormular ?? ""));   // legacy
+		}
+		for (const key of [...new Set(keys)]) {
+			const p = (await this.getTransBlock(1, { nextBlockID: key }))[0];
+			if (p && p.blockID && p.blockID !== response.blockID) { out.parent = p; return out; }
+			const s = (await this.getTransBlock(1, { nextSplitID: key }))[0];
+			if (s && s.blockID) { out.parent = s; out.viaSplit = true; return out; }
+		}
+		return out;
+	}
+
+	static async #checkLinkage(fBlock, response, viaSplit) {
+		const anchor = viaSplit ? fBlock.splitID : fBlock.blockID;
+		const expectFormer = await this.#saltedHash(anchor, response.transSalt || null, response.transFormular || null);
+		if (response.formerBlockID !== expectFormer) return "formerBlockID does not match the parent block";
+
+		if (fBlock.hashScheme === 2) {
+			const expectNext = await this.#saltedHash(response.blockID, fBlock.transSalt || null, fBlock.transFormular || null);
+			if ((viaSplit ? fBlock.nextSplitID : fBlock.nextBlockID) !== expectNext) return "the parent block does not point to this block";
+		}
+
+		if (viaSplit) {
+			if (response.splitOf !== fBlock.blockID) return "split child does not name its parent";
+			const merged = (await this.getTransBlock(5, { referenceID: fBlock.blockID, transType: "MERGE" }))
+				.filter((x) => !this.isRejectedBlock(x.blockID));
+			if (merged.length) return "this split was already merged into another note";
+			const started = (await this.getTransBlock(5, { splitOf: fBlock.blockID }))
+				.filter((x) => x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
+			if (started.length) return "this split note already started its own chain";
+		}
+		return null;
+	}
+
+	static async #checkNoteValue(fBlock, response, viaSplit) {
+		const got = this.#n(response.noteValue);
+		if (viaSplit) {
+			return Math.abs(got - this.#n(fBlock.transValue)) <= 1e-9 ? null : "split child's value does not match the split";
+		}
+		let expected = this.#n(fBlock.noteValue)
+			+ this.#valueEffect(fBlock) * this.#n(fBlock.transValue)
+			- await this.#autoDeductions(fBlock);
+		const settle = await this.#settlementSum(response);
+		if (settle === null) return "invalid deposit settlement list";
+		expected -= settle;
+		return Math.abs(expected - got) <= 1e-6 ? null : `note value mismatch: expected ${expected}, got ${got}`;
+	}
+
+	static async #settlementSum(response) {
+		const ids = Array.isArray(response.settles) ? response.settles : [];
+		if (!ids.length) return 0;
+		if (!response.chainTag) return null;
+		const { billed, settled } = await this.#depositsForChain(response.chainTag);
+		let sum = 0;
+		for (const id of ids) {
+			const d = billed.find((x) => x.blockID === id);
+			if (!d) return null;
+			const by = settled.get(id);
+			if (by && by !== response.blockID) return null;
+			sum += this.#n(d.transValue);
+		}
+		return sum;
+	}
+
+	static async #verifySettlement(response) {
+		if (!response.chainTag) return null;     // legacy block
+		const { billed, settled } = await this.#depositsForChain(response.chainTag, this.#n(response.transTime));
+		const mine = new Set(response.settles || []);
+		const open = billed.filter((d) => !settled.has(d.blockID) && !mine.has(d.blockID));
+		return open.length ? "unsettled deposits against this note's withdrawals: " + open.map((d) => d.blockID).join(", ") : null;
+	}
+
+	static async #verifyDepositClaim(response) {
+		if (response.transType !== "DEPOSIT" || response.billed !== true) return null;
+		const v = this.#n(response.transValue);
+
+		if (response.referenceID) {
+			const wd = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+			if (!wd || wd.transType !== "WITHDRAW" || wd.noteType !== response.noteType) {
+				return "billed deposit does not reference a withdrawal of the same credit";
+			}
+			if (this.isRejectedBlock(wd.blockID)) return "the referenced withdrawal was rejected";
+			const used = (await this.getTransBlock(200, { referenceID: wd.blockID, transType: "DEPOSIT" }))
+				.filter((d) => d.blockID !== response.blockID && d.billed === true && !this.isRejectedBlock(d.blockID))
+				.reduce((s, d) => s + this.#n(d.transValue), 0);
+			if (used + v > this.#n(wd.transValue) + 1e-9) return "deposits exceed the withdrawal amount";
+			return null;
+		}
+
+		const a = response.agreement || {};
+		if (!a.depositInstanceKey || !a.depositServer) return "billed deposit has neither a withdrawal nor a deposit instance";
+		const trusted = await this.getCurrentExchangeNote(response.noteType).catch(() => null);
+		if (!trusted || !trusted.depositServer || !String(a.depositServer).startsWith(trusted.depositServer)) {
+			return "the deposit server is not the exchange market's";
+		}
+
+		const client = this.createClient();
+		if (client) {
+			const { data } = await client.from("blocks").select("blockID")
+				.eq("raw->agreement->>depositInstanceKey", String(a.depositInstanceKey))
+				.neq("blockID", response.blockID).limit(1);
+			if (data && data.length) return "that deposit instance was already used";
+		}
+
+		if (navigator.onLine) {
+			const url = String(a.depositServer).replace(/\/+$/, "") + "/" + encodeURIComponent(a.depositInstanceKey);
+			const res = await fetch(url).then((r) => r.json()).catch(() => null);
+			if (!res || !res.data || res.data.transaction_status !== "success") return "the deposit was not confirmed by the exchange market";
+		}
+		return null;
+	}
+
+	static async #verifyPairing(response) {
+		const type = response.transType;
+
+		// ── sending blocks ──
+		if (this.#REF_SENDERS.has(type)) {
+			if (!response.blockRef || !response.signRef) return "sending block has no blockRef/signRef";
+			const same = await this.getTransBlock(20, { blockRef: response.blockRef });
+			if ((same || []).some((x) => x.blockID !== response.blockID && this.#REF_SENDERS.has(x.transType) && !this.isRejectedBlock(x.blockID))) {
+				return "blockRef already used by another sending block";
+			}
+			if (this.#valueEffect(response) < 0) {
+				const avail = this.#n(response.noteValue) + this.#n(response.creditDraw);
+				if (avail + 1e-9 < this.#n(response.transValue)) return "insufficient note value";
+			}
+		}
+		if (response.creditDraw && !["BUYPRODUCT", "PRODUCTSUB"].includes(type)) return "creditDraw is not allowed on " + type;
+
+		// ── receiving blocks ──
+		const rule = this.#PAIRS[type];
+		if (rule && (!rule.when || rule.when(response))) {
+			if (!response.referenceID) return type + " has no referenceID";
+			const sender = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+			if (!sender || !sender.blockID || !rule.from.includes(sender.transType)) return "no valid sending block for " + type;
+			if (this.isRejectedBlock(sender.blockID)) return "the sending block was rejected";
+			if (rule.senderOk && !rule.senderOk(sender)) return "that sending block can't be received this way";
+			if (!rule.noSign) {
+				const proof = response.refSign || response.signRef;
+				if (!(await this.Verify(proof, sender.blockRef, sender.signRef))) return "reference signature does not verify";
+			}
+
+			const related = (await this.getTransBlock(500, { referenceID: sender.blockID }))
+				.filter((x) => x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
+			const same = related.filter((x) => x.transType === type);
+			if (same.length >= rule.cap(sender, response)) return type + " limit reached for " + sender.blockID;
+			if (related.some((x) => x.transType === "CANCEL")) return "the sending block was cancelled";
+			if (type === "RECIEVE" && related.some((x) => x.transType === "CANCELLED")) return "the receiver already declined this transfer";
+			if (type === "CANCELLED" && related.some((x) => x.transType === "RECIEVE")) return "this transfer was already received";
+			if (type === "MERGE" && (await this.getTransBlock(5, { splitOf: sender.blockID })).some((x) => !this.isRejectedBlock(x.blockID))) {
+				return "this split note already started its own chain";
+			}
+			if ((type === "VOTE" || type === "UNVOTE") && (!response.voteID || same.some((x) => x.voteID === response.voteID))) {
+				return "this note already voted on this item";
+			}
+			if (type === "VIEWADVERT" && (!response.viewerID || same.some((x) => x.viewerID === response.viewerID))) {
+				return "this note was already paid for viewing this advert";
+			}
+			if (sender.transType === "ADVERT") {
+				const e = this.#checkAdvertPayout(sender, response, same);
+				if (e) return e;
+			}
+			if (type === "EXCHANGE" && Math.abs(this.#n(response.transValue) - this.#n(sender.buyAmount)) > 1e-9) {
+				return "exchange payout differs from the agreed amount";
+			}
+			const mustMatch = ["RECIEVE", "PROFITRECIEVE", "STOCKRECIEVE", "BONDRECIEVE", "INVESTRECIEVE", "MERGE", "SOLDSTOCK", "SOLDBOND"];
+			if (mustMatch.includes(type) && Math.abs(this.#n(response.transValue) - this.#n(sender.transValue)) > 1e-9) {
+				return "received value differs from the sent value";
+			}
+		}
+
+		// ── CANCEL ──
+		if (type === "CANCEL") {
+			const target = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+			if (!target || !this.#REF_SENDERS.has(target.transType) || this.#valueEffect(target) >= 0) return "CANCEL target is not a cancellable send";
+			if (target.chainTag && target.chainTag !== response.chainTag) return "only the sending note can cancel";
+			if (!(await this.Verify(response.refSign || response.signRef, target.blockRef, target.signRef))) return "CANCEL was not signed with the send's key";
+			const rel = (await this.getTransBlock(500, { referenceID: target.blockID }))
+				.filter((x) => x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
+			if (rel.some((x) => x.transType === "CANCEL")) return "this send was already cancelled";
+			if (rel.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) return "this send was already received";
+			if (Math.abs(this.#n(response.transValue) - this.#n(target.transValue)) > 1e-9) return "CANCEL value differs from the send";
+		}
+		return null;
+	}
+
+	static #checkAdvertPayout(sender, response, same) {
+		const a = sender.agreement || {};
+		const value = this.#n(sender.transValue);
+		const viewers = Math.max(1, parseInt(a.viewers) || 1);
+		if (this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) return "advert shares exceed 100%";
+		if (response.transType === "VIEWADVERT") {
+			const share = value * this.#n(a.viewersShare) / viewers;
+			if (Math.abs(this.#n(response.transValue) - share) > 1e-9) return "view payout does not match the advert";
+		}
+		if (response.transType === "PUBLISHADVERT") {
+			const paid = same.reduce((s, x) => s + this.#n(x.transValue), 0);
+			if (paid + this.#n(response.transValue) > value * this.#n(a.publishShare) + 1e-9) return "publisher payouts exceed the advert's publish share";
+		}
+		return null;
+	}
+
+	static async #checkMarketPayout(response) {
+		if (!["STOCKPAY", "BONDPAY"].includes(response.transType)) return null;
+		const field = response.transType === "STOCKPAY" ? "productNote" : "exchangeNote";
+		const m = response[field];
+		if (!m || !m.exchangeID) return "payout block has no market note";
+
+		const client = this.createClient();
+		if (!client) return null;
+		const { data } = await client.from("blocks").select("raw")
+			.eq(`raw->${field}->>exchangeID`, m.exchangeID)
+			.lt("transTime", this.#n(response.transTime))
+			.order("transTime", { ascending: false }).limit(5);
+		const prev = (data || []).map((r) => r.raw)
+			.find((x) => x && x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
+		if (!prev) return null;
+
+		const expected = this.#n(prev[field].exchangeValue) - this.#n(response.transValue);
+		if (expected < -1e-9) return "payout exceeds the market balance";
+		if (Math.abs(expected - this.#n(m.exchangeValue)) > 1e-6) return "market balance after payout is wrong";
+		return null;
+	}
+
+	static async #verifyInvest(response) {
+		if (response.transType !== "INVEST") return null;
+		const item = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+		if (!item || !["ADDITEM", "UPDATEITEM"].includes(item.transType)) return "INVEST does not reference a budget item";
+		if (!item.agreement || item.agreement.budgetID !== response.budgetID) return "INVEST item belongs to another budget";
+		return null;
+	}
+
+	static async #verifyBusiness(response) {
+		if (typeof response.businessKey !== "string" || !response.businessSign) return "BUSINESS block is not signed by a Business Manager";
+		if (!(await this.Verify(response.businessSign, response.businessKey, response.blockID))) return "Business Manager signature does not verify";
+		const item = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+		if (!item || !["ADDITEM", "UPDATEITEM"].includes(item.transType)) return "BUSINESS does not reference a budget item";
+		if (navigator.onLine) {
+			const v = await this.getData("businessID", response.businessKey, this.#default_scriptbill_server).catch(() => null);
+			if (!v || !v.verified) return "Business Manager is not registered";
+		}
+		return null;
+	}
+
+	static async #verifyDataCore( response = false ){
 		//console.log("verifyData running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] = "verifyData";
 		let gottenBy;
@@ -13257,20 +14288,11 @@ static Base64 = {
 				await this.setPrivateKey( response.exchangeNote.blockKey, id );
 				isExchangeTrans 	= await this.getPublicKey( id, true ) == response.blockKey;
 			}
-			let fBlock = false;
-			if( ! this.formerBlock || ! this.formerBlock.blockID ){
-				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed(response.blockID, response.lastSalt, response.lastFormular)});
-				gottenBy = "this.formerBlock"
-				//console.log("Fblock getting, not former block: " , fBlock );
-			} else if( await this.hashed( this.formerBlock.blockID, response.transSalt, response.transFormular ) == response.formerBlockID || await this.hashed( this.formerBlock.splitID, response.transSalt, response.transFormular ) == response.formerBlockID ) {
-				fBlock 				= [ JSON.parse( JSON.stringify( this.formerBlock ) ) ];
-				//console.log("Fblock getting, former: " , fBlock );
-				this.formerBlock 	= false;
-			} else {
-				fBlock 				= await this.getTransBlock(1, {nextBlockID: await this.hashed( response.blockID, response.lastSalt, response.lastFormular )});
-				gottenBy 			= "next block"
-				//console.log("Fblock getting, former block bur from formerBlockID: " , fBlock );
-			}
+			
+			let fBlock = [];
+			const found = await this.#findParentBlock(response);
+			this.splitBlock = found.viaSplit ? found.parent : null;
+			if (found.parent) fBlock = [found.parent];
 			
 			if( response.defaultKey && navigator && navigator.onLine ){
 				//only run this test if the default server http server is live
@@ -13296,19 +14318,25 @@ static Base64 = {
 				}							
 			}
 			
-			if( response.transType == "CREATE" || ( response.transType == "CREATEBUDGET" && ! fBlock.length /*This shows that this is a create budget transaction that deals with an exchange market. Exchange market are birthed first before any credit note would exist.*/) || response.blockKey == await this.getPublicKey(id) /* checking is it is an exchange block */ ){
-				//this shows that the block is newly introduced to the Scriptbill database systems.
+			if (response.transType === "CREATEBUDGET" && response.agreement &&
+				["business", "governmental"].includes(response.agreement.budgetType)) {
+				const first = await this.#earliestBudgetForStock(response.agreement.stockID, response);
+				if (first && first.blockID !== response.blockID && first.budgetID !== response.budgetID) {
+					this.#rejectResponse(`Duplicate ${response.agreement.budgetType}: ${response.agreement.stockID} ` +
+						`already created by block ${first.blockID}`, response);
+					return false;
+				}
+			}
+			if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
+				const genesisErr = (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
+					|| await this.#verifyPairing(response);
+				if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
 				this.response = response;
-				await this.sendData( response );
+				await this.sendData(response);
 				return true;
 			}
 			
-			if( ( ! fBlock.length || ! fBlock[0].blockID ) ){
-				fBlock 				= await this.getTransBlock(1, {nextSplitID:await this.hashed(response.blockID, response.lastSalt ?? "", response.lastFormular ?? "")});
-				//console.log("Fblock getting, spliti: " , fBlock );
-				this.splitBlock 	= fBlock[0];
-				gottenBy 			= "split";
-			}
+			
 			this.response     = JSON.parse( JSON.stringify( response ) );
 			//console.log("fBlock: " + JSON.stringify( fBlock ) );
 			
@@ -13345,11 +14373,14 @@ static Base64 = {
 						return false;
 					}
 					
-				} else if( response.transType == "CREATE" || response.transType == "CREATEBUDGET" || response.blockKey == await this.getPublicKey(id) /* checking is it is an exchange block */ ){
-					//this shows that the block is newly introduced to the Scriptbill database systems.
-					this.response = response;				
-					await this.sendData( response );
-					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				}
+
+				if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
+					const genesisErr = (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
+						|| await this.#verifyPairing(response);
+					if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
+					this.response = response;
+					await this.sendData(response);
 					return true;
 				}
 				
@@ -13443,42 +14474,26 @@ static Base64 = {
 					} 					
 				}
 				
-				this.checkExchangeBlock( response );
+				//this.checkExchangeBlock( response );
 			}
 			
 			if( response.productID || this.#productTrans.includes( response.transType ) ){
-				this.checkProductBlock( response );
+				//this.checkProductBlock( response );
 			}
 			
 			//checking the budget block for authencity
 			if( this.#budgetTrans.includes( response.transType ) ){
-				if( ! response.agreement || ! response.agreement.budgetType || ! response.agreement.budgetID || ! response.agreement.name || ( ( ( response.agreement.budgetType == "business" && ( ! response.productNote || ! response.productNote.exchangeID ) ) || ( response.agreement.budgetType == "governmental" && ( ! response.exchangeNote || ! response.exchangeNote.exchangeID || ! response.exchangeNote.budgetID == response.budgetID ) ) ) && ! response.agreement.stockID ) ){
-					this.#rejectResponse("Budget Block is not properly configured, Please reconfigure your budget block and try publishing it again", response );
-					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				const shapeErr = ["CREATEBUDGET", "UPDATEBUDGET", "ADDITEM", "UPDATEITEM", "CANCELITEM"].includes(response.transType)
+					? this.#budgetBlockShapeError(response) : null;
+				if (shapeErr) {
+					this.#rejectResponse("Invalid budget block: " + shapeErr, response);
+					this.s.processingID = this.s.processingID.split(",").filter((d) => d != response.blockID).join(",");
 					return false;
 				}
 				
-				if( response.transType == "BUSINESS" ){
-					if( ! response.agreement.businessID || ! response.agreement.businessKey || ! response.agreement.businessSign || response.agreement.businessID != response.blockID || ! response.rankPref == "businessManager" ){
-						this.#rejectResponse("This business block was not properly sign or not signed by a Business Manager.", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					//verifying the business manager signature to the agreement
-					
-					if( ! await this.Verify(response.agreement.businessSign, response.agreement.businessKey, response.agreement.businessID)){
-						this.#rejectResponse("Couldn't Verify the business manager signature to this block", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					//let's check if the business manaer is registered with the exchange market origin server.
-					let verify 			= await this.getData("businessID", response.agreement.businessKey, this.#default_scriptbill_server );
-
-					if( navigator.onLine && ( ! verify || ! verify.verified )){
-						this.#rejectResponse("Business Manager Seems not to be verified", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
+				if (response.transType === "BUSINESS") {
+					const bizErr = await this.#verifyBusiness(response);
+					if (bizErr) { this.#rejectResponse(bizErr, response); return false; }
 				}
 				
 				if( ( ! response.budgetKey || ! response.budgetSign ) && response.transType != "BUSINESS" ){
@@ -13489,7 +14504,7 @@ static Base64 = {
 				
 				//verifying the signature on the budget block.
 				
-				if( ! await this.Verify(response.budgetSign, response.budgetKey, response.blockID)){
+				if(  response.transType !== "BUSINESS" && ! await this.Verify(response.budgetSign, response.budgetKey, response.blockID)){
 					this.#rejectResponse("We couldn't verify the budget signature on this block", response );
 					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
 					return false;
@@ -13497,21 +14512,19 @@ static Base64 = {
 				
 				//lastly we verify if the key was correct or we are having a fraudulent change in the budget block's key. so we query for the create budget block to verify the budget key used.
 				console.log(`check response`, response );
-				let budgetBlock 		= await this.getTransBlock(1, {budgetID: response.agreement.budgetID, transType: "CREATEBUDGET"});
-				
-				if( ! budgetBlock.length && navigator.onLine && response.blockID != this.#note.blockID ){
-					this.#rejectResponse("Couldn't find a corresponding block that created this budget", response );
-					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-					return false;
-				}
-				
-				if( budgetBlock.length ){
-					budgetBlock			= budgetBlock[0];
-					
-					if( response.budgetKey 	!= budgetBlock.budgetKey ){
-						this.#rejectResponse("A Fraudulent budget block key was found on this block.", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				if (response.transType !== "BUSINESS") {
+					const genesis = response.transType === "CREATEBUDGET" ? null : await this.#budgetGenesis(response.agreement.budgetID);
+					if (response.transType !== "CREATEBUDGET" && !genesis && navigator.onLine) {
+						this.#rejectResponse("Couldn't find the block that created this budget", response);
 						return false;
+					}
+					if (genesis) {
+						const expectedKey = ["SUGGESTITEM", "SUGGESTBUDGET"].includes(response.transType)
+							? genesis.shareholderKey : genesis.budgetKey;
+						if (!expectedKey || response.budgetKey !== expectedKey) {
+							this.#rejectResponse("This budget block is signed with the wrong key", response);
+							return false;
+						}
 					}
 				}
 			}
@@ -13542,55 +14555,26 @@ static Base64 = {
 				}
 								
 				//lastly we verify if the key was correct or we are having a fraudulent change in the budget block's key. so we query for the create budget block to verify the budget key used.
-				if( ! response.transType == "CREATEPRODUCT" ){
-					let productBlock 		= await this.getTransBlock(1, {productID: productID, transType: "CREATEPRODUCT"});
-					
-					if( ! budgetBlock.length && navigator.onLine ){
-						this.#rejectResponse("Couldn't find a corresponding block that created this Product", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				if (response.transType !== "CREATEPRODUCT") {
+					const created = await this.getTransBlock(1, { productID: response.productID, transType: "CREATEPRODUCT" });
+					if (!created.length && navigator.onLine) {
+						this.#rejectResponse("Couldn't find the block that created this product", response);
 						return false;
 					}
 				}
 			}
 			
 			//verifying deposits
-			if( response.transType == "DEPOSIT" && response.agreement && response.agreement.depositServer && response.agreement.depositInstanceKey ){
-				let url;
-				
-				if( ( response.agreement.depositServer.lastIndexOf("/") + 1 ) == response.agreement.depositServer.length )
-					url = response.agreement.depositServer + response.agreement.depositInstanceKey;
-				
-				else 
-					url = response.agreement.depositServer + "/" + response.agreement.depositInstanceKey;
-				
-				let data = await this.getData("","", url );
-
-				//console.log(`data gotten for url ${url}: ${data}`)
-				
-				if( data && data.data && data.data.transaction_status && data.data.transaction_status == "success" ){
-					//delete the agreement from the deposit block.
-					//but to avoid verificationn issues. We'll create a proper agreement 
-					//signature request to the recipient.
-					let details 			= JSON.parse( JSON.stringify( response ));
-					details.transType 	= "AGREEMENTREQUEST";
-					details.transValue = 0;
-					details.recipient 	= response.agreement.agreeKey;					
-					this.generateScriptbillTransactionBlock( details, this.#note, response );
-				} /* else {
-					if( navigator.onLine ){
-						this.#rejectResponse("Fraudulent Deposit Detected", response);
-						return false;
-					}
-				} */
-			}
+			const depErr = await this.#verifyDepositClaim(response) || await this.#verifySettlement(response);
+			if (depErr) { this.#rejectResponse(depErr, response); return false; }
 			
 			
 			
-			if( isExchangeTrans ){
-				//await this.createAlert("Exchange Verified");
+			if (isExchangeTrans && !(fBlock && fBlock.blockID)) {
+				const mErr = await this.#verifyPairing(response) || await this.#checkMarketPayout(response);
+				if (mErr) { this.#rejectResponse(mErr, response); return false; }
 				this.response = response;
-				this.sendData( response );
-				this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				this.sendData(response);
 				return true;
 			}
 			
@@ -13630,10 +14614,12 @@ static Base64 = {
 				//verifying the blocks.
 				//verifying the block id, the next block ID test will ensure that the current note secret was used to calculate
 				//the block IDs
-				if( await this.hashed( fBlock.blockID, response.transSalt ?? "", response.transFormular ?? "" ) != response.formerBlockID || fBlock.nextBlockID != await this.hashed(response.blockID, response.transSalt ?? "", response.transFormular ?? "") ) {
-					this.response     = JSON.parse( JSON.stringify( response ) );					
-					this.#rejectResponse('Block ID not Matched!!!', response );
-					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
+				if (response.hashScheme === 2) {
+					const linkErr = await this.#checkLinkage(fBlock, response, !!this.splitBlock);
+					if (linkErr) { this.#rejectResponse(linkErr, response); return false; }
+				} else if (await this.hashed(fBlock.blockID, response.transSalt ?? "", response.transFormular ?? "") != response.formerBlockID ||
+					fBlock.nextBlockID != await this.hashed(response.blockID, response.transSalt ?? "", response.transFormular ?? "")) {
+					this.#rejectResponse('Block ID not Matched!!!', response);
 					return false;
 				}
 				//verifying the block hash calculation, if the transaction was created using the former block, then the hash
@@ -13643,271 +14629,13 @@ static Base64 = {
 					await this.createAlert('Block Hash Calculation Failed');
 					return true;
 				} */
-				let noteValue 		= parseFloat( response.noteValue );
-				//verifying the note value
-				if( this.#transSend.includes( fBlock.transType ) || fBlock.transType == "SPLIT" || fBlock.transType == "WITHDRAW" || ( response.transType == "AGREESEND" && response.referenceID == response.blockID ) ) {
-					if( response.noteValue != ( parseFloat( fBlock.noteValue ) - parseFloat( fBlock.transValue ) ) ) {
-						if( referenceBlocks.length ){
-							//this is the expected note value.
-							noteValue 		= parseFloat( fBlock.noteValue ) - parseFloat( fBlock.transValue );
-							//if there were reference block before the transaction, 
-							//then the note value may change. so we loop through the
-							//blocks to see the actual note value.
-							for( let x = 0; x < referenceBlocks.length; x++ ){
-								//ensuring that the agreement executed by the block is 
-								//exempted from this calculation.
-								if( referenceBlocks[x].blockID != response.blockID )
-									noteValue 		-= parseFloat( referenceBlocks[x].transValue );
-							}
-							
-							if( response.noteValue != noteValue ){
-								this.response     = JSON.parse( JSON.stringify( response ) );
-								this.#rejectResponse('note Value Not Match', response );
-								this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-								return false;
-							}
-						} else {
-							this.response     = JSON.parse( JSON.stringify( response ) );
-							this.#rejectResponse('note Value Not Match', response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						}
-					}				
-				}else if( this.#transRecieve.includes( fBlock.transType ) || fBlock.transType == "LOAN" || fBlock.transType == "DEPOSIT" ) {
-					
-					if( response.noteValue != ( parseFloat( fBlock.noteValue ) + parseFloat( fBlock.transValue  ) ) ) {
-						
-						if( referenceBlocks.length ){
-							//this is the expected note value.
-							noteValue 		= parseFloat( fBlock.noteValue ) + parseFloat( fBlock.transValue );
-							//if there were reference block before the transaction, 
-							//then the note value may change. so we loop through the
-							//blocks to see the actual note value.
-							for( let x = 0; x < referenceBlocks.length; x++ ){
-								noteValue 		-= parseFloat( referenceBlocks[x].transValue );
-							}
-							
-							if( response.noteValue != noteValue ){
-								this.response     = JSON.parse( JSON.stringify( response ) );
-								this.#rejectResponse('note Value Not Match', response );
-								this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-								return false;
-							}
-						} else {						
-							this.response     = JSON.parse( JSON.stringify( response ) );
-							this.#rejectResponse('Note Value Not Match', response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						}
-					}
-					
-				}
-				else if( this.splitBlock && this.splitBlock.blockID && await this.hashed( this.splitBlock.splitID, this.splitBlock.transSalt ?? "", this.splitBlock.transFormular ?? "" ) ==  response.formerBlockID ){
-					let verify 	= await this.verifyData( this.splitBlock );
-					
-					if( ! verify ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse('Split Block not Authorized to Split Value to your Note.', response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false; 		
-					}
-					
-					if( this.splitBlock.transValue != response.noteValue ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse('Note Value For Split Note Not Match', response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-				}
+				const nvErr = await this.#checkNoteValue(fBlock, response, !!this.splitBlock);
+				if (nvErr) { this.#rejectResponse(nvErr, response); return false; }
 				
-				if( this.#transSend.includes( response.transType ) ||  response.transType == "AGREESEND" ){
-					if( ! response.blockRef || ! response.signRef ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Can't Create a Send Transaction Without a Reference", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					
-					this.blockRef = response.blockRef;
-					let revBlocks = await this.getTransBlock(10, {blockRef: response.blockRef});
-					let sendBlocks = [], revBlock, revCount = 0;
-					/* //console.log("Recieve Blocks Gotten: " + JSON.stringify( revBlocks));
-					await this.createAlert("Check Recieve Blocks"); */
-					
-					for(  x = 0; x < revBlocks.length; x++ ){
-						
-						if( revBlocks[x] && this.#transRecieve.includes( revBlocks[x].transType ) ){
-							revBlock	= revBlocks[x];
-							if( revBlock.blockID && revBlock.signRef ){
-								//if we found the recieved block, we verify the BLOCK
-								//to see if it is using the correct keys sent to it
-								//in an encrypted manner.
-								
-								if( await this.Verify(revBlock.signRef,revBlock.blockRef, response.signRef)){
-									//this verifies that the transaction block is 
-									//authentically recieved.
-									revCount++;
-								} else {
-									revBlock 	= false;
-								}
-								
-							}
-							//revCount++;
-							
-						} else if( revBlocks[x] && this.#transSend.includes( revBlocks[x].transType ) ){
-							sendBlocks.push( revBlocks[x] );
-							
-						}
-						if( revBlock && sendBlocks.length > 1 ){
-							break;
-						}					
-					}
-					
-					//we don't expect more than one send block in a transaction
-					//if any exist, then it should be the current response block
-					if( sendBlocks.length > 1 || ( sendBlocks[0] && sendBlocks[0].blockID != response.blockID ) ){
-						if( revBlock ){
-							this.response     = JSON.parse( JSON.stringify( response ) );
-							this.#rejectResponse("Transaction Already Sent and Recieved!!", response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						}
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Can't Have More Than one Sender Per Transaction", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;					
-					}
-					
-					if( noteValue < transValue ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Sorry, your note does not have enough credit to fulfil this request. This may be as a result of unexecuted Budgets on your note!!!", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					this.transValue 	= transValue;
-					let verifyDep 		= await this.#verifyDeposit(response);
-					delete this.transValue; 
-				
-					if( ! verifyDep ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Sorry, your note does not have enough credit to fulfil this request. This may be as a result of unconfirmed Credit Deposit Transactions on your note!!!");
-						return false;
-					}
-					
-				}
-				else if( this.#transRecieve.includes( response.transType ) ) {
-					
-					if( ! response.blockRef || ! response.signRef ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Can't Create a Recieving Transaction Without a Reference", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					
-					let sendBlocks 	= await this.getTransBlock(10, {blockRef: response.blockRef});
-					let revBlocks 	= [], sendBlock, sendCount = 0, sendBlockIDs = [];
-					//console.log( "Send Blocks Returned: ", sendBlocks, response );
-					
-					for(  x = 0; x < sendBlocks.length; x++  ){
-						if( this.#transSend.includes( sendBlocks[x].transType ) ){
-							sendBlock	= sendBlocks[x];
-							if( sendBlock.blockID && sendBlock.blockRef ){
-								//if we found the recieved block, we verify the BLOCK
-								//to see if it is using the correct keys sent to it
-								//in an encrypted manner.
-								
-								if( await this.Verify(response.signRef, response.blockRef, sendBlock.signRef)){
-									//this verifies that the transaction block is 
-									//authentically recieved.
-									//console.log( sendBlock.blockID, sendCount, "verify send block Transaction");
-									if( sendBlockIDs.includes( sendBlock.blockID ) ) continue;
-									
-									sendBlockIDs.push( sendBlock.blockID );
-									sendCount++;
-								} else {
-									sendBlock 	= false;
-								}
-								
-							}
-							
-							//sendCount++;
-						} else if( this.#transRecieve.includes( sendBlocks[x].transType ) ){
-							
-							if( sendBlockIDs.includes( sendBlocks[x].blockID ) ) continue;
-							
-							sendBlockIDs.push( sendBlocks[x].blockID );
-							revBlocks.push( sendBlocks[x] );
-							
-						}
-						
-						if( sendBlock && revBlocks.length > 1 ){
-							break;
-						}					
-					}
-					
-					if( ! sendBlock || ( ! this.#transSend.includes( sendBlock.transType ) && sendBlock.transType != "AGREESEND" ) || sendCount > 1 ) {
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						if( sendCount > 1 ){
-
-							if( sendCount > 2 && sendBlock.transType == "EXCHANGE"){
-								this.#rejectResponse("Can't have more than 2 EXCHANGE transaction to a recieve transaction!", response );
-							} else if(sendBlock.transType != "EXCHANGE"){
-								this.#rejectResponse("Can't have more than 1 send transaction to a recieve transaction!", response );
-								this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-								return false;
-							}
-							
-						}
-						
-						if( response.referenceID ){
-							sendBlock 		= await this.getTransBlock(1, {blockID: response.referenceID});
-							sendBlock 		= sendBlock[0];
-							//console.log("send block returned with reference: ", sendBlock );
-						}
-						
-						if( ! sendBlock || ! this.#transSend.includes( sendBlock.transType )){
-							this.#rejectResponse("We Couldn't Find a Corresponding Transaction to Qualify Your Recipient Funds!", response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						}
-					}					
-					
-					if( ! sendBlock.blockRef || ! sendBlock.signRef ) {
-						this.#rejectResponse("Can't Process a Recieve Transaction Without a Valid Reference Block!!!", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					
-					if( sendBlock.blockRef != response.blockRef ) {
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("Can't Process a Recieve Transaction Without a Valid Reference Key!!!", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-					
-					//we don't expect more than one recieve block in a transaction
-					//if any exist, then it should be the current response block
-					if( revBlocks.length > 0 && revBlocks[0].blockID != response.blockID ){
-						if( revBlocks[0].nextBlockID == await this.hashed(response.blockID, response.transSalt ?? "", response.transFormular ?? "") ){
-							this.response     = JSON.parse( JSON.stringify( response ) );
-							this.#rejectResponse("Can't Recieve a Transaction More Than Once", response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						} else {
-							this.response     = JSON.parse( JSON.stringify( response ) );
-							this.#rejectResponse("Can't Have More Than one Recipient Per Transaction", response );
-							this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-							return false;
-						}
-					}
-					
-					if( ! await this.Verify(response.signRef, sendBlock.blockRef, sendBlock.signRef) ){
-						this.response     = JSON.parse( JSON.stringify( response ) );
-						this.#rejectResponse("We Can't Verify Your References To This Block " + sendBlock.blockID + "!!!", response );
-						this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-						return false;
-					}
-				}
+				const pairErr = await this.#verifyPairing(response)
+					|| await this.#checkMarketPayout(response)
+					|| await this.#verifyInvest(response);
+				if (pairErr) { this.#rejectResponse(pairErr, response); return false; }
 				//testing the credit type, a block that connects should have the same credit type.
 				if( fBlock.noteType != response.noteType ) {
 					this.response     = JSON.parse( JSON.stringify( response ) );
@@ -13930,7 +14658,8 @@ static Base64 = {
 				
 				*/
 				
-				if( ! await this.Verify(response.noteSign, fBlock.blockKey, response.blockID) ) {
+				const signerKey = this.splitBlock ? fBlock.childBlockKey : fBlock.blockKey;
+				if (!(await this.Verify(response.noteSign, signerKey, response.blockID))) {
 					this.response     = JSON.parse( JSON.stringify( response ) );
 					this.#rejectResponse( 'note block seems fraudulent!', response );
 					this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
@@ -14090,7 +14819,7 @@ static Base64 = {
 			} else {
 				this.#rejectResponse("No Former Block Found For This Block: " + response.blockID, response );
 				this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
-				return true;
+				return false;
 			}
 		} catch(e){
 			console.error(e);
@@ -14098,6 +14827,62 @@ static Base64 = {
 			this.s.processingID = this.s.processingID.split(",").filter((data)=> data != response.blockID).join(",");
 			return false;
 		}
+	}
+
+		static #verifyInFlight = new Map();
+
+	static #verdicts() {
+		try { return JSON.parse(this.l.scriptbillVerdicts || "{}"); } catch (_) { return {}; }
+	}
+
+	static #saveVerdict(blockID, ok) {
+		const v = this.#verdicts();
+		v[blockID] = { ok, time: Date.now() };
+		const keys = Object.keys(v);
+		if (keys.length > 5000) {
+			keys.sort((a, b) => v[a].time - v[b].time)
+				.slice(0, keys.length - 5000)
+				.forEach((k) => delete v[k]);
+		}
+		this.l.scriptbillVerdicts = JSON.stringify(v);
+	}
+
+	static async verifyData(response = false) {
+		this.funcUp[this.funcUp.length] = "verifyData";
+		if (!response && this.response && this.response.blockID) response = this.#txClone(this.response);
+		if (!response || !response.blockID) return false;
+		if (this.isRejectedBlock(response.blockID)) return false;
+
+		// Checked before: return the stored answer, pass or fail.
+		const past = this.#verdicts()[response.blockID];
+		if (past) return past.ok;
+
+		// Being checked right now: wait for that check instead of starting another.
+		if (this.#verifyInFlight.has(response.blockID)) return this.#verifyInFlight.get(response.blockID);
+
+		const run = (async () => {
+			let ok = false;
+			try {
+				if (response.hashScheme === 2) {
+					const hashErr = await this.#verifyBlockHashes(response);
+					if (hashErr) { this.#rejectResponse(hashErr, response); return false; }
+				}
+				ok = (await this.#verifyDataCore(response)) === true;
+			} catch (e) {
+				console.error(e);
+				ok = false;
+			} finally {
+				if (this.s.processingID) {
+					this.s.processingID = this.s.processingID.split(",").filter((id) => id !== response.blockID).join(",");
+				}
+			}
+			// Store the answer once. A failure while offline is not stored, so it is retried later.
+			if (ok || navigator.onLine) this.#saveVerdict(response.blockID, ok);
+			return ok;
+		})();
+
+		this.#verifyInFlight.set(response.blockID, run);
+		try { return await run; } finally { this.#verifyInFlight.delete(response.blockID); }
 	}
 	
 	
@@ -15988,6 +16773,8 @@ static Base64 = {
 	static async storeBlock( response = false, note = false ){
 		//console.log("storeBlock running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] 	= "storeBlock";
+
+				if (response && response.blockID && this.isRejectedBlock(response.blockID)) return false;
 		
 		const saveResponse = async (response, note)=>{
 			let trivKey;
@@ -16185,8 +16972,9 @@ static Base64 = {
 				if( ! this.#noVerify ){
 					let verified = await this.verifyData( response );
 					
-					if(verified){
-						saveResponse(response, note);
+					if (verified) { 
+						saveResponse(response, note); 
+						this.#postAccept(response); 
 					}
 					return verified;
 				}
@@ -16202,8 +16990,9 @@ static Base64 = {
 					if( ! this.#noVerify ){
 						let verified = await this.verifyData( response );
 						
-						if(verified){
-							saveResponse(response, note);
+						if (verified) { 
+							saveResponse(response, note); 
+							this.#postAccept(response); 
 						}
 						return verified;
 					}
@@ -16283,14 +17072,20 @@ static Base64 = {
 		let userDirectory 		= await dir.getDirectoryHandle(this.#note.noteAddress, {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
 			
 		let file 				= await userDirectory.getFileHandle( response.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-		let sesNote 				= JSON.parse( this.s.currentNote );
-		let noteFile 				= await userDirectory.getFileHandle( sesNote.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_") + "_note", {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+		let sesNote 				= this.s.currentNote ? JSON.parse( this.s.currentNote ): null;
 		let write 				= await file.createWritable();
 		await write.write( JSON.stringify( response ) );
 		await write.close();
-		write 				= await noteFile.createWritable();
-		await write.write( JSON.stringify( this.s.currentNote ) );
-		await write.close();
+
+
+		if( this.#note && this.#note.blockID){
+				let noteFile 				= await userDirectory.getFileHandle( this.#note.blockID.replaceAll(/[^a-zA-Z0-9]/g, "_") + "_note", {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
+			
+			write 				= await noteFile.createWritable();
+			await write.write( JSON.stringify( this.s.currentNote ?? {} ) );
+			await write.close();
+		}
+		
 		
 		let nextBlock = await this.resolvePersistentData( response.nextBlockID );
 		
@@ -18990,7 +19785,7 @@ static Base64 = {
 					agreement.budgetCredit 		= note.noteType;
 					agreement.max_exec			= "none";
 					agreement.budgetType 		= "governmental";
-					agreement.stockID 			= note.noteType.slice( 0, note.noteType.lastIndexOf("CRD") ) + "BND";
+					agreement.stockID 			= note.noteType;
 					let privKey;
 					//generating the budget ID
 					//generated only if the currency is not part of the fiat
@@ -19039,6 +19834,8 @@ static Base64 = {
 					
 					this.#note 						= JSON.parse( JSON.stringify( note ));
 					let budget  					= await this.createScriptbillBudget( agreement, note );
+					//pick the latest note definition from cache.
+					this.#note 						= await this.#getCurrentNote();
 					//console.log( budget, JSON.stringify( budget ));
 					//await this.createAlert("Check Budget");
 										
@@ -19047,7 +19844,16 @@ static Base64 = {
 					/* //console.log( "budget block: " + budget, " type: " + typeof budget, "stringified: " + JSON.stringify( budget ) );
 					await this.createAlert( "check Budget" ); */
 					this.response 					= JSON.parse( JSON.stringify( budget ) );
-					this.#currentNote 				= JSON.parse( JSON.stringify( note ) );
+					this.#currentNote 				= JSON.parse( JSON.stringify( this.#note ) );
+					exchangeNote 					= this.#currentNote;
+					delete exchangeNote.noteBudgets;
+
+					if( exchangeNote.budgetID && exchangeNote.budgetID.length > 171 ){
+						let id = await this.generateKey(10);
+						this.setPrivateKey(exchangeNote.budgetID, id);
+						exchangeNote.budgetID = await this.getPublicKey(id);
+					}
+
 					
 					console.log(`budget block`, budget);
 					if( budget && budget.blockID && budget.transType && budget.transType == "CREATEBUDGET" ){
@@ -19763,118 +20569,37 @@ static Base64 = {
 	// or not it's been paired yet.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleWithdraw(ctx) {
-		const { note, details, formerBlock } = ctx;
+		const { note, details } = ctx;
+		if (!details.withdrawAccount) return this.#txFail("WITHDRAW:no-account", "Set a withdrawal account first.");
+		let amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("WITHDRAW:bad-amount", "Enter an amount greater than zero.");
 
-		if (!details.withdrawAccount) {
-			this.errorMessage("No withdraw account set in your withdrawal request");
-			return { handled: false, reason: "WITHDRAW:no-account" };
+		let locked = 0;
+		for (const [id, blockID] of Object.entries(ctx.formerBlock.agreements || {})) {
+			const blk = (await this.getTransBlock(1, { blockID }))[0];
+			const ag = blk && blk.agreement;
+			if (ag && typeof ag === "object" && ag.agreeID === id && ["LOAN", "DEPOSIT"].includes(ag.agreeType)) locked += this.#n(ag.value);
 		}
-		
-		
-
-		// ── Outstanding-loan check (unchanged from legacy) ──
-		let run = parseFloat(details.transValue);
-		const noteValue = parseFloat(note.noteValue);
-		const agreements = ctx.formerBlock ? ctx.formerBlock.agreements || {} : {};
-		let agreeID, blk;
-
-		for (agreeID in agreements) {
-			blk = await this.getTransBlock(1, { blockID: agreements[agreeID] });
-			if (!blk.length || !blk[0].agreement || blk[0].agreement.agreeID) continue;
-
-			const ag = blk[0].agreement;
-			if (ag.agreeType !== "LOAN" && ag.agreeType !== "DEPOSIT") continue;
-			if (run === 0) break;
-			run -= isNaN(parseFloat(ag.value)) ? 0 : parseFloat(ag.value);
-		}
-
-		if ((noteValue < run || run === 0) && !this.#isExchangeMarketMining) {
-			this.errorMessage("Can't withdraw credit that your note didn't have.");
-			return { handled: false, reason: "WITHDRAW:insufficient" };
-		}
-		if (run < details.transValue && !this.#isExchangeMarketMining) {
-			await this.createAlert(
-				"You can't run the withdrawal of the requested amount " + details.transValue +
-				". But you will run this value as withdrawal: " + run +
-				". This is majorly as a result of outstanding loan in your account."
-			);
-			details.transValue = run;
-		}
-
-		// ── Pairing check: find a DEPOSIT with transValue >= request ──
-		// `getTransBlock` reads both local persistence and the network, so this
-		// is exactly the same lookup the legacy deposit-fiat path already used.
-		const counterpartDeposits = await this.getTransBlock(100, {
-			transType: "DEPOSIT",
-			transValue: details.transValue + " >=",
-			// transValue's "X >=" syntax means "value >= X" in the legacy reader.
-		});
-		const paired =
-			Array.isArray(counterpartDeposits) &&
-			counterpartDeposits.some((d) =>
-				d &&
-				d.blockID &&
-				d.transType === "DEPOSIT" &&
-				parseFloat(d.transValue) >= parseFloat(details.transValue)
-			);
-
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType    = "WITHDRAW";
-		building.transValue   = details.transValue;
-		building.withdrawAccount = JSON.parse(JSON.stringify(details.withdrawAccount));
-
-		// Agreement is attached the same way legacy does. The agreement is
-		// harmless if unpaired — it just never gets executed.
-		building.agreement = await this.createAgreement("", building, true);
-		if (!note.agreements || typeof note.agreements !== "object") note.agreements = [];
-		note.agreements.push({
-			agreeID: building.agreement.agreeID,
-			key:     building.agreement.privateKey,
-			signKey: building.agreement.senderSignKey,
-		});
-
-		if (this.#isExchangeMarketMining) {
-			building.exchangeNote.agreement = building.agreement.privateKey;
-		}
-		delete building.agreement.privateKey;
-		delete building.agreement.senderSignKey;
-
-		building.agreement.value = parseFloat(details.transValue);
-
-		// blockRef/signRef — same as legacy.
-		const privKey = await this.generateKey(30, true, true);
-		const id = await this.generateKey(10);
-		await this.setPrivateKey(privKey, id);
-		building.blockRef = await this.getPublicKey(id, true);
-		building.signRef  = await this.generateKey(20);
-
-		// ── Conditional billing ──
-		if (paired) {
-			// Paired with a live deposit: legacy-equivalent billing.
-			if (this.#isExchangeDeposit) {
-				this.#currentNote = await this.getCurrentExchangeNote(note.noteType);
-				if (this.#currentNote && parseFloat(this.#currentNote.noteValue) >= run) {
-					this.#currentNote.exchangeValue =
-						parseFloat(this.#currentNote.exchangeValue || 0) + run;
-					this.#currentNote.noteValue =
-						parseFloat(this.#currentNote.noteValue) - run;
-					building.exchangeNote = JSON.parse(JSON.stringify(this.#currentNote));
-					building.isExchangeMarketMining = 1;
-				}
-				this.#saveNote = false;
+		const available = this.#n(note.noteValue) - locked;
+		if (!this.#isExchangeMarketMining) {
+			if (available <= 0) return this.#txFail("WITHDRAW:locked", "Your credit is held by outstanding loans or deposits.");
+			if (amount > available) {
+				this.errorMessage(`Only ${available} can be withdrawn because of outstanding loans or deposits.`);
+				amount = available;
 			}
-			note.noteValue = parseFloat(note.noteValue) - parseFloat(details.transValue);
-		} else {
-			// Unpaired: no billing. The block exists for matching later, but the
-			// note's value is unchanged and the exchange note isn't touched.
-			this.successMessage(
-				"WITHDRAW block created without billing — no DEPOSIT of value " +
-				details.transValue + " or higher was found. The block will be billed once a matching DEPOSIT is registered."
-			);
 		}
 
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "WITHDRAW";
+		b.transValue = amount;
+		b.billed = false;
+		b.withdrawAccount = this.#txClone(details.withdrawAccount);
+
+		const agreement = this.#storeAgreementKey(note, await this.createAgreement("", b, true));
+		agreement.value = amount;
+		b.agreement = agreement;              // public: carries agreeKey for depositors
+		b.__selfAgreement = agreement.agreeID;
+		return { handled: true, block: b };
 	}
 	
 	
@@ -26192,6 +26917,18 @@ static Base64 = {
 			//await this.createAlert( "Merging note 5: " + details.transType );
 			//await this.createAlert( "Check inner new block - tansType: " + newBlock.transType );
 		}
+
+		if(newBlock.transType == "CREATEBUDGET" ){
+			if( newBlock.exchangeNote && newBlock.exchangeNote.budgetID && newBlock.exchangeNote.budgetID.length > 171 ){
+				var id = await this.generateKey(10);
+				this.setPrivateKey(newBlock.exchangeNote.budgetID, id );
+				newBlock.exchangeNote.budgetID = await this.getPublicKey(id);
+			}
+
+			if( newBlock.exchangeNote.noteBudgets && newBlock.exchangeNote.noteBudgets.length ){
+				delete newBlock.exchangeNote.noteBudgets;
+			}
+		}
 		
 		if( details.transType == "CREDIT" ){
 			
@@ -27224,126 +27961,34 @@ static Base64 = {
 	//   • building.referenceKey = agreeID
 	//   • note.noteValue unchanged.
 	// ──────────────────────────────────────────────────────────────────────────
+	// Removes an agreement from this chain once it was requested and signed.
 	static async #txHandleAgreementReceive(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		const request = response.transType === "AGREEMENTREQUEST"
+			? response
+			: (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+		if (!request || request.transType !== "AGREEMENTREQUEST") return this.#txFail("AGREEMENTRECIEVE:no-request");
 
-		if (!response || (response.transType !== "AGREEMENTSIGN" && response.transType !== "AGREEMENTREQUEST")) {
-			this.errorMessage("AGREEMENTRECIEVE requires an AGREEMENTSIGN or AGREEMENTREQUEST response.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-response" };
-		}
-		if (!response.blockRef) {
-			this.errorMessage("AGREEMENTRECIEVE: response has no blockRef.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-blockRef" };
-		}
+		const signs = (await this.getTransBlock(10, { referenceID: request.blockID, transType: "AGREEMENTSIGN" }))
+			.filter((x) => !this.isRejectedBlock(x.blockID));
+		if (!signs.length) return this.#txFail("AGREEMENTRECIEVE:unsigned", "That agreement has not been signed yet.");
 
-		// ── Step 1: verify both handshakes exist on the same blockRef.
-		const siblings = await this.getTransBlock(100, { blockRef: response.blockRef });
-		if (!siblings || !siblings.length) {
-			this.errorMessage("AGREEMENTRECIEVE: no sibling blocks for this blockRef.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-siblings" };
-		}
-		const hasRequest = siblings.some((b) => b.transType === "AGREEMENTREQUEST");
-		const hasSign    = siblings.some((b) => b.transType === "AGREEMENTSIGN");
-		if (!hasRequest || !hasSign) {
-			this.errorMessage("AGREEMENTRECIEVE: both AGREEMENTREQUEST and AGREEMENTSIGN must exist.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:handshake-incomplete" };
+		const agreement = request.agreement && typeof request.agreement === "object" ? this.#txClone(request.agreement) : null;
+		const agreeID = agreement && agreement.agreeID;
+		if (!agreeID || !(ctx.formerBlock.agreements || {})[agreeID]) {
+			return this.#txFail("AGREEMENTRECIEVE:not-on-chain", "That agreement is not on this note.");
 		}
 
-		// ── Step 2: locate the AGREEMENTREQUEST block — that's the anchor
-		//    whose referenceID points at the original target block.
-		const requestBlock = siblings.find((b) => b.transType === "AGREEMENTREQUEST" && b.referenceID);
-
-		// ── Step 3: resolve the target block — the block whose agreement
-		//    is being removed. The AGREEMENTREQUEST's referenceID holds it.
-		const targetID = requestBlock ? requestBlock.referenceID : response.referenceID;
-		if (!targetID) {
-			this.errorMessage("AGREEMENTRECIEVE: could not determine the target block ID.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-target" };
-		}
-		const targetBlock = (await this.getTransBlock(1, { blockID: targetID })).pop();
-		if (!targetBlock || !targetBlock.agreement) {
-			this.errorMessage("AGREEMENTRECIEVE: target block or its agreement is missing.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-target-agreement" };
-		}
-
-		// ── Step 4: determine the agreeID. Prefer the one carried by the
-		//    response's agreement, else fall back to the target's.
-		const agreeID =
-			(response.agreement && response.agreement.agreeID) ||
-			(targetBlock.agreement && targetBlock.agreement.agreeID);
-		if (!agreeID) {
-			this.errorMessage("AGREEMENTRECIEVE: no agreeID to remove.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-agreeID" };
-		}
-
-		// ── Step 5: decrypt the agreement so we can publish it on the block.
-		//    We try, in order:
-		//      1. note.noteSecret     (recipient decrypts with own secret)
-		//      2. note.blockKey       (the block-key path in #txHandleRecieve)
-		//      3. each note.agreements[i].key  (the sender's held agreement keys)
-		let resolvedAgreement = null;
-		const tryDecryptors = [];
-		if (note.noteSecret) tryDecryptors.push(note.noteSecret);
-		if (note.blockKey)   tryDecryptors.push(note.blockKey);
-		if (Array.isArray(note.agreements)) {
-			for (const a of note.agreements) {
-				if (a && a.key) tryDecryptors.push(a.key.split("----")[0]);
-			}
-		}
-		for (const priv of tryDecryptors) {
-			const did = await this.generateKey(10);
-			await this.setPrivateKey(priv, did);
-			const raw = await this.#decrypt(response.recipient, did);
-			if (this.isJsonable(raw)) {
-				const parsed = JSON.parse(raw);
-				if (parsed.agreeID === agreeID) {
-					resolvedAgreement = parsed;
-					break;
-				}
-			}
-		}
-		// If we can't decrypt, fall back to the public agreement on the target.
-		if (!resolvedAgreement && targetBlock.agreement && targetBlock.agreement.agreeID === agreeID) {
-			resolvedAgreement = JSON.parse(JSON.stringify(targetBlock.agreement));
-		}
-		if (!resolvedAgreement) {
-			this.errorMessage("AGREEMENTRECIEVE: could not resolve the agreement to remove.");
-			return { handled: false, reason: "AGREEMENTRECIEVE:no-agreement" };
-		}
-
-		// ── Step 6: build the block.
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType   = "AGREEMENTRECIEVE";
-		building.transValue  = 0;
-		building.noteType    = note.noteType;
-		building.blockRef    = response.blockRef;
-		building.referenceID  = response.blockID;
-		building.referenceKey = agreeID;
-
-		// ── Step 7: the removed agreement is the *agreement* of this block.
-		//    (The spec's "the agreement key of that block will carry the
-		//     agreement that was removed".)
-		building.agreement = JSON.parse(JSON.stringify(resolvedAgreement));
-		delete building.agreement.privateKey;   // never leak the private key publicly
-
-		// ── Step 8: agreements map is formerBlock's agreements minus agreeID.
-		//    This is the definitive statement that "the agreement is gone from
-		//    this note's blockchain."
-		const formerAgreements = JSON.parse(JSON.stringify(formerBlock && formerBlock.agreements ? formerBlock.agreements : {}));
-		delete formerAgreements[agreeID];
-		building.agreements = formerAgreements;
-
-		// ── Step 9: scrub the note's agreements array.
-		if (Array.isArray(note.agreements)) {
-			note.agreements = note.agreements.filter((a) => {
-				if (!a) return false;
-				if (a.agreeID && a.agreeID === agreeID) return false;
-				if (a.key && a.key.split("----")[1] === agreeID) return false;
-				return true;
-			});
-		}
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "AGREEMENTRECIEVE";
+		b.transValue = 0;
+		b.referenceID = signs[0].blockID;
+		b.referenceKey = agreeID;
+		delete b.agreements[agreeID];
+		delete agreement.privateKey;
+		b.agreement = agreement;
+		note.agreements = (note.agreements || []).filter((a) => !a || a.agreeID !== agreeID);
+		return { handled: true, block: b };
 	}
 	// ──────────────────────────────────────────────────────────────────────────
 	// CANCEL
@@ -27364,98 +28009,33 @@ static Base64 = {
 	//     the pair immediately.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleCancel(ctx) {
-		const { note, details, formerBlock } = ctx;
+		const { note, details } = ctx;
+		const targets = await this.getTransBlock(20, { blockRef: details.blockRef });
+		const target = (targets || []).find((x) => x && x.blockRef === details.blockRef &&
+			this.#REF_SENDERS.has(x.transType) && this.#valueEffect(x) < 0);
+		if (!target) return this.#txFail("CANCEL:no-target", "No cancellable send was found for that reference.");
 
-		if (!details.blockRef) {
-			this.errorMessage("CANCEL requires details.blockRef.");
-			return { handled: false, reason: "CANCEL:no-blockRef" };
+		const privRef = details.cancelKey || this.cancelKey || (note.sentRefs || {})[target.blockRef];
+		if (!privRef || (await this.#publicKeyOf(privRef)) !== target.blockRef) {
+			return this.#txFail("CANCEL:no-key", "This note does not hold the key for that send.");
+		}
+		if (target.chainTag && target.chainTag !== await this.#chainTag(note.noteSecret)) {
+			return this.#txFail("CANCEL:not-yours", "Only the note that sent a transfer can cancel it.");
 		}
 
-		// ── Find every block that shares this blockRef (the send + any recieve).
-		const siblings = await this.getTransBlock(100, { blockRef: details.blockRef });
-		if (!siblings || !siblings.length) {
-			this.errorMessage("CANCEL: no block found for the given blockRef.");
-			return { handled: false, reason: "CANCEL:no-target" };
+		const rel = (await this.getTransBlock(500, { referenceID: target.blockID })).filter((x) => !this.isRejectedBlock(x.blockID));
+		if (rel.some((x) => x.transType === "CANCEL")) return this.#txFail("CANCEL:already", "That send is already cancelled.");
+		if (rel.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) {
+			return this.#txFail("CANCEL:received", "That send was already received.");
 		}
 
-		// Split into target (send-type) and any recievers.
-		const sendTypes = this.#transSend.concat(["SPLIT", "WITHDRAW"]);
-		let target = null;
-		for (const b of siblings) {
-			if (!b || !b.blockID) continue;
-			if (sendTypes.includes(b.transType) && b.blockRef === details.blockRef) {
-				target = b;
-				break;
-			}
-		}
-		if (!target) {
-			this.errorMessage("CANCEL: target block is not a send-type block.");
-			return { handled: false, reason: "CANCEL:not-send" };
-		}
-
-		// Already recieved → refuse.
-		const alreadyRecieved = siblings.some(
-			(b) => b.blockID !== target.blockID && this.#transRecieve.includes(b.transType)
-		);
-		if (alreadyRecieved) {
-			this.errorMessage("CANCEL: target already recieved, cannot cancel.");
-			return { handled: false, reason: "CANCEL:already-recieved" };
-		}
-
-		// Already cancelled → refuse (idempotent).
-		const alreadyCancelled = siblings.some(
-			(b) => b.blockID !== target.blockID && b.transType === "CANCEL"
-		);
-		if (alreadyCancelled) {
-			this.errorMessage("CANCEL: target already cancelled.");
-			return { handled: false, reason: "CANCEL:already-cancelled" };
-		}
-
-		// ── Caller must hold the blockRef's private key.
-		// The caller sets this.cancelKey = <private key matching target.blockRef>
-		// (or passes it via details.cancelKey). We verify it, then sign
-		// target.signRef with it as proof.
-		const cancelKey = details.cancelKey || this.cancelKey;
-		if (!cancelKey) {
-			this.errorMessage("CANCEL: caller-supplied cancelKey (matching target.blockRef) is required.");
-			return { handled: false, reason: "CANCEL:no-cancelKey" };
-		}
-
-		const kid = await this.generateKey(10);
-		await this.setPrivateKey(cancelKey, kid);
-		const derivedPub = await this.getPublicKey(kid, true);
-		if (derivedPub !== target.blockRef) {
-			this.errorMessage("CANCEL: supplied cancelKey does not match the target's blockRef.");
-			return { handled: false, reason: "CANCEL:bad-key" };
-		}
-
-		// Proof: sign target.signRef (or blockID if no signRef).
-		const proofText = target.signRef || target.blockID;
-		const signRef   = await this.Sign(cancelKey, proofText);
-		if (!signRef) {
-			this.errorMessage("CANCEL: failed to produce signRef.");
-			return { handled: false, reason: "CANCEL:sign-failed" };
-		}
-
-		// ── Build the CANCEL block. ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType   = "CANCEL";
-		building.transValue  = target.transValue;     // record the amount being retracted
-		building.noteType    = note.noteType;
-		building.blockRef    = details.blockRef;      // same chain key as the target
-		building.signRef     = signRef;
-		building.referenceID  = target.blockID;
-		building.referenceKey = target.transType;
-
-		// Unwind the sender's debit.
-		// (CANCEL is currently only allowed for send-type targets, all of which
-		//  debit note.noteValue at creation time.)
-		note.noteValue = parseFloat(note.noteValue) + parseFloat(target.transValue);
-
-		// Record the outgoing recipient so #txCommit can deliver a notification.
-		this.#Reipient = target.recipient || this.#Reipient;
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "CANCEL";
+		b.transValue = this.#n(target.transValue);
+		b.referenceKey = target.transType;
+		await this.#txPairWith(b, target, privRef);
+		if (note.sentRefs) delete note.sentRefs[target.blockRef];
+		return { handled: true, block: b };
 	}
 	
 	
@@ -27466,255 +28046,110 @@ static Base64 = {
 	// `ctx.BLOCK` is the pre-hash copy that #profitSharing needs (see #txGenerate).
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txCommit(ctx, result, block) {
-		let { note, details, response, currentNote, BLOCK } = ctx;
-
-		// ── (0) QUOTED NOTE finalize — matches legacy top of tail ──
-		if (this.#isQuotedNote) {
-			// The legacy code did this earlier; by the time we're here, quoted
-			// notes have already been downloaded inside finalize. We only clear
-			// the flag if it survived.
-			this.#isQuotedNote = false;
-		}
-
-		// ── (A) PRODUCT PURCHASE → PROFIT SHARING ──
-		if (
-			block && block.productID &&
-			(block.transType == "BUYPRODUCT" || block.transType == "PRODUCTSUB") &&
-			block.agreement && block.agreement.productConfig
-		) {
-			let shareRate = 0.2;
-			if (block.agreement.productConfig.shareRate && block.agreement.productConfig.shareRate >= 0.2) {
-				shareRate = block.agreement.productConfig.shareRate;
-			}
-			let titheValue = block.transValue * shareRate;
-			this.#shareValue = titheValue / 2;
-			titheValue = titheValue - this.#shareValue;
-
-			block.exchangeNote.exchangeValue =
-				parseFloat(block.exchangeNote.exchangeValue) + titheValue;
-			block.productNote.exchangeValue =
-				parseFloat(block.exchangeNote.exchangeValue) - titheValue;
-
-			if (!block.productNote.bondValue) block.productNote.bondValue = 0;
-			block.productNote.bondValue =
-				parseFloat(block.productNote.bondValue) + titheValue;
-
-			this.response = JSON.parse(JSON.stringify(block));
-			this.#noVerify = false;
-			return await this.storeBlock(block, note).then(async (store) => {
-				this.returnBlock = JSON.parse(JSON.stringify(block));
-				this.l[block.blockID] = JSON.stringify(block);
-				if (store) {
-					await this.saveNote(note);
-					return await this.#profitSharing(block, note, BLOCK, this.response);
-				}
-				return false;
-			});
-		}
-
-		// ── (B) PROFITRECIEVE → PROPAGATE SHARE ──
-		if (
-			response && block.transType == "PROFITRECIEVE" &&
-			response.transType == "PROFITSHARING" &&
-			response.nextRecipient && this.#shareValue && response.agreement
-		) {
-			let nextBlock = await this.getTransBlock(1, { productBlockID: response.nextRecipient });
-			nextBlock = nextBlock[0];
-
-			let agreeTime = parseInt(this.calculateTime(response.agreement.payPeriod));
-			if (isNaN(agreeTime)) agreeTime = parseInt(this.calculateTime("2 weeks"));
-			const curTime = parseInt(this.currentTime());
-
-			if (
-				!nextBlock || nextBlock.blockID == this.#note.blockID || nextBlock.blockID == "" ||
-				!nextBlock.profitKey || this.#shareValue < 1 ||
-				nextBlock.transTime > curTime - agreeTime
-			) {
-				details.transType  = "PROFITRECIEVE";
-				details.transValue = this.#shareValue;
-				this.response      = JSON.parse(JSON.stringify(response));
-				nextBlock.formerProductBlockID = "";
-				// Recurse into legacy — this is a followup, not a new handler call.
-				alert(490);
-				return await this.#generateScriptbillTransactionBlockLegacy(details, note, response);
-			}
-
-			details.recipient = nextBlock.profitKey;
-
-			this.response = JSON.parse(JSON.stringify(block));
-			this.#noVerify = false;
-			return await this.storeBlock(block, note).then(async (store) => {
-				this.returnBlock = JSON.parse(JSON.stringify(block));
-				this.returnNote  = JSON.parse(JSON.stringify(note));
-				if (store) {
-					const saved = await this.saveNote(note);
-					if (saved) {
-						return await this.#profitSharing(block, note, BLOCK, this.response);
-					}
-					return false;
-				}
-				this.l[block.blockID] = JSON.stringify(block);
-				this.errorMessage("Couldn't save block " + block.blockID);
-				return false;
-			});
-		}
-
-		// ── (C) AUTO-RECEIVE: SEND to the exchange note ──
-		if (
-			currentNote && currentNote.noteAddress == details.recipient &&
-			this.#transSend.includes(block.transType) && !this.#isExchangeMarketMining
-		) {
-			this.successMessage("Auto Transaction Now Running. Block Transaction Type " + block.transType);
-			const saveCurrentNote = JSON.parse(JSON.stringify(this.#note));
-
-			this.response = JSON.parse(JSON.stringify(block));
-			let followupDetails = JSON.parse(JSON.stringify(block));
-
-			if (this.response.transType == "PROFITSHARING")       followupDetails.transType = "PROFITRECIEVE";
-			else if (this.response.transType == "INVEST")          followupDetails.transType = "INVESTRECIEVE";
-			else if (this.response.transType == "BUYBOND")         followupDetails.transType = "SOLDBOND";
-			else if (this.response.transType == "BUYSTOCK")        followupDetails.transType = "SOLDSTOCK";
-			else if (this.response.transType == "BUYPRODUCT" || this.response.transType == "PRODUCTSUB") {
-				followupDetails.transType = "PROFITSHARING";
-				followupDetails.transValue = this.#shareValue;
-			} else followupDetails.transType = "RECIEVE";
-
-			this.#noVerify = false;
-			return await this.storeBlock(block, note).then(async (store) => {
-				this.returnBlock = JSON.parse(JSON.stringify(block));
-				this.returnNote  = JSON.parse(JSON.stringify(this.#note));
-				if (!store) {
-					try { this.l[block.blockID] = JSON.stringify(block); } catch (_) {}
-					this.errorMessage("Couldn't save block " + block.blockID);
-					return false;
-				}
-				await this.saveNote(note);
-				this.#saveNote = false;
-				this.#note = JSON.parse(JSON.stringify(this.#currentNote));
-				if (currentNote.exchangeID && block.exchangeNote.exchangeID == currentNote.exchangeID) {
-					this.#isExchangeMarketMining = true;
-				}
-				if (!this.#note.accountData) this.#note.accountData = {};
-				return await this.generateScriptbillTransactionBlock(followupDetails, this.#note).then((b) => {
-					this.#isExchangeMarketMining = false;
-					this.#currentNote = JSON.parse(JSON.stringify(this.#note));
-					this.#note = JSON.parse(JSON.stringify(saveCurrentNote));
-					this.returnBlock = JSON.parse(JSON.stringify(block));
-					return b;
-				});
-			});
-		}
-
-		// ── (D) saveCurrentNote → SOLDBOND redirect ──
-		if (
-			this.saveCurrentNote && typeof this.saveCurrentNote == "object" &&
-			this.saveCurrentNote.noteAddress
-		) {
-			this.#currentNote = this.#note;
-			this.#note = JSON.parse(JSON.stringify(this.saveCurrentNote));
-			delete this.saveCurrentNote;
-
-			if (response && response.recipient) {
-				const id = await this.generateKey(10);
-				await this.setPrivateKey(this.#note.blockKey, id);
-				const dataAg = this.decrypt(response.recipient, await this.getPublicKey(id, true));
-
-				if (dataAg != response.recipient) {
-					const redirectDetails = JSON.parse(JSON.stringify(block));
-					redirectDetails.agreement = dataAg;
-					if (response.transType == "SOLDBOND") redirectDetails.transType = "QUOTEBOND";
-					this.#noVerify = false;
-
-					return await this.storeBlock(block, note).then(async (store) => {
-						if (store) {
-							this.response = JSON.parse(JSON.stringify(response));
-							return await this.generateScriptbillTransactionBlock(redirectDetails);
-						}
-						try { this.l[block.blockID] = JSON.stringify(block); } catch (_) {}
-						return await this.generateScriptbillTransactionBlock(redirectDetails);
-					});
-				}
-			}
-		}
-
-		// ── (E) DEFAULT: store + save + side-effects ──
 		this.#noVerify = false;
-		return await this.storeBlock(block, note).then(async (store) => {
-			this.returnBlock = JSON.parse(JSON.stringify(block));
-			this.returnNote  = JSON.parse(JSON.stringify(this.#note));
+		const stored = await this.storeBlock(block, ctx.note);
+		this.returnBlock = this.#txClone(block);
+		this.returnNote  = this.#txClone(this.#note);
 
-			if (!store) {
-				try { this.l[block.blockID] = JSON.stringify(block); } catch (_) {}
-				this.errorMessage("Couldn't save block " + block.blockID);
-				return false;
+		if (!stored) {
+			try { this.l[block.blockID] = JSON.stringify(block); } catch (_) {}
+			this.errorMessage("Couldn't save block " + block.blockID);
+			return false;
+		}
+		await this.saveNote(ctx.note);
+		try { await this.#txAfterCommit(ctx, block); } catch (e) { console.error(e); }
+		return block;
+	}
+
+	// Profit sharing: the seller pays the previous buyer; each receiver forwards half.
+	static async #txAfterCommit(ctx, block) {
+		const r = ctx.response;
+
+		if (block.transType === "RECIEVE" && r && ["BUYPRODUCT", "PRODUCTSUB"].includes(r.transType)) {
+			const cfg   = (r.agreement && r.agreement.productConfig) || {};
+			const share = this.#n(r.transValue) * (this.#n(cfg.sharingRate) || 0.2) / 2;
+			const prev  = await this.#previousBuyer(r);
+			if (prev && share >= 0.01) {
+				await this.generateScriptbillTransactionBlock({
+					transType: "PROFITSHARING", transValue: share, productID: r.productID,
+					recipient: prev.profitKey, nextRecipient: prev.blockID,
+				}, this.#note, prev);
 			}
+		}
 
-			if (
-				(this.#note.transType == "QUOTEBOND" || this.#note.transType == "QUOTESTOCK") &&
-				response && (response.transType == "SOLDBOND" || response.transType == "SOLDSTOCK") &&
-				(this.#note.creditType == "BOND" || this.#note.creditType == "STOCK")
-			) {
-				this.#note.block = JSON.stringify(block);
-				const accData = await this.getAccountData();
-				if (accData && this.#currentNote) {
-					this.#note.accountData = JSON.stringify(accData[this.#currentNote.noteAddress]);
-					if (this.#note.walletID != this.#currentNote.walletID) {
-						this.#note.walletID = this.#currentNote.walletID;
-					}
-				}
-				await this.download_note();
-				this.#note = JSON.parse(JSON.stringify(this.#currentNote));
-				note = JSON.parse(JSON.stringify(this.#note));
+		if (block.transType === "PROFITRECIEVE" && r && r.nextRecipient) {
+			const mine    = (await this.getTransBlock(1, { blockID: r.nextRecipient }))[0];
+			const prev    = mine ? await this.#previousBuyer(mine) : null;
+			const forward = this.#n(block.transValue) / 2;
+			if (prev && forward >= 0.01) {
+				await this.generateScriptbillTransactionBlock({
+					transType: "PROFITSHARING", transValue: forward, productID: mine.productID,
+					recipient: prev.profitKey, nextRecipient: prev.blockID,
+				}, this.#note, prev);
 			}
-			else if (
-				details.transType == "EXCHANGE" && response && response.transType == "EXCHANGE" &&
-				response.transValue >= details.minValue
-			) {
-				const current = this.s.currentNote;
-				const realNote = Object.assign({}, note);
-				delete this.s.currentNote;
-				this.#note = null;
-				this.defaultScriptbill.noteType = response.noteType;
-				const nBlock = await this.createNewScriptbillWallet();
-				if (nBlock && nBlock.transType == "CREATE") {
-					if (!this.#note && nBlock.returnNote) this.#note = nBlock.returnNote;
-					if (!response.agreement || !response.agreement.privateKey) return;
-					const id = await this.generateKey(10);
-					this.setPublicKey(this.#note.noteAddress, id);
-					response.recipient = await this.#encrypt(JSON.stringify(response.agreement), id);
+		}
+	}
 
-					response.transValue = response.transValue < details.maxValue
-						? response.transValue
-						: details.minValue;
-					const recieved = await this.recieveNewBlock(response);
+	static async #previousBuyer(purchase) {
+		if (!purchase || !purchase.productID) return null;
+		const list = (await this.getTransBlock(200, { productID: purchase.productID })).filter((b) =>
+			["BUYPRODUCT", "PRODUCTSUB"].includes(b.transType) && b.blockID !== purchase.blockID && b.profitKey &&
+			!this.isRejectedBlock(b.blockID) && this.#n(b.transTime) < this.#n(purchase.transTime));
+		list.sort((a, b) => this.#n(b.transTime) - this.#n(a.transTime));
+		const prev = list[0];
+		if (!prev) return null;
+		const period = parseInt(this.calculateTime((prev.agreement && prev.agreement.payPeriod) || "2 weeks")) ||
+			parseInt(this.calculateTime("2 weeks"));
+		return (this.#n(this.currentTime()) - this.#n(prev.transTime)) <= period ? prev : null;
+	}
 
-					if (recieved) {
-						if (details.recipient && details.recipient.length == 171) {
-							details.transValue = details.minValue;
-							details.transType  = "SEND";
-							await this.generateScriptbillTransactionBlock(details, this.#note);
-						}
-						const downloaded = await this.download_note();
-						if (downloaded) {
-							this.s.currentNote = current;
-							this.#note = realNote;
-						}
-					} else {
-						this.errorMessage(
-							`Exchange Transaction Failed, note with address: ${this.#note.noteAddress} ` +
-							`was not successfully credited with ${details.minValue} ${response.noteType}. ` +
-							`Report this matter to Scriptbank with transID ${response.blockID} and with your exchange Block ID ${block.blockID}`
-						);
-						await this.download_note();
-						this.s.currentNote = current;
-						this.#note = realNote;
-					}
-				}
-			}
+	// Witnessing, after a block has been accepted (A10)
+	static async #postAccept(response) {
+		try {
+			if (!response || !response.blockID) return;
+			if (!this.#note || !this.#note.blockID || !this.#note.blockKey || response.blockID === this.#note.blockID) return;
+			if ((response.witnesses || []).length >= 24) return;
 
-			await this.saveNote(note);
-			return block;
-		});
+			const mine = (await this.getTransBlock(1, { blockID: this.#note.blockID }))[0];
+			if (!mine || !(mine.transType === "CREATE" || (mine.witnesses || []).length >= 3)) return;
+			if ((response.witnesses || []).some((w) => w && w.verifyID === mine.blockID)) return;
+
+			const entry = { verifyID: mine.blockID, verifyTime: this.currentTime() };
+			entry.Sign = await this.Sign(this.#note.blockKey, entry.verifyID + entry.verifyTime);
+			if (!entry.Sign) return;
+
+			const witnesses = [...(response.witnesses || []), entry];
+			const client = this.createClient();
+			if (client) await client.from("blocks").update({ raw: { ...response, witnesses } }).eq("blockID", response.blockID);
+		} catch (e) { console.error(e); }
+	}
+
+	// Pay out the buy side of an EXCHANGE as the buy market's public note.
+	// Market actions are standalone blocks (no chain), guarded by pairing + market rules.
+	static async fulfillExchange(sellBlock) {
+		if (!sellBlock || sellBlock.transType !== "EXCHANGE" || sellBlock.exchangeSide !== "sell") return false;
+		const market = await this.getCurrentExchangeNote(sellBlock.buyCredit);
+		if (!market || !market.exchangeKey) return false;
+
+		const marketNote = {
+			...this.#txClone(market),
+			noteSecret : market.exchangeKey,
+			noteAddress: market.exchangeID,
+			noteType   : sellBlock.buyCredit,
+			walletID   : market.walletID || "scriptbill-market",
+			blockID    : undefined,
+		};
+		const saved = { note: this.#note, mining: this.#isExchangeMarketMining, save: this.#saveNote };
+		this.#isExchangeMarketMining = true;
+		this.#saveNote = false;
+		try {
+			return await this.generateScriptbillTransactionBlock(
+				{ transType: "EXCHANGE", transValue: sellBlock.buyAmount }, marketNote, sellBlock);
+		} finally {
+			this.#note = saved.note;
+			this.#isExchangeMarketMining = saved.mining;
+			this.#saveNote = saved.save;
+		}
 	}
 	
 	
@@ -27725,55 +28160,33 @@ static Base64 = {
 	// Promotes a suggested budget to an operational one. The executing note
 	// must be a businessManager (or the budget creator's CRD note).
 	// ──────────────────────────────────────────────────────────────────────────
+	// Owner promotes a SUGGESTBUDGET: emits an UPDATEBUDGET signed with the owner's budget key.
 	static async #txHandleExecuteBudget(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail("EXECUTEBUDGET:not-addressed");
 
-		if (!response || response.transType !== "SUGGESTBUDGET") {
-			return { handled: false, reason: "EXECUTEBUDGET:no-suggest-response" };
-		}
-		if (!response.agreement || !response.agreement.budgetID) {
-			this.errorMessage("EXECUTEBUDGET: suggested budget has no budgetID.");
-			return { handled: false, reason: "EXECUTEBUDGET:no-budget-id" };
-		}
+		const current = await this.getCurrentBudgetBlock(response.budgetID);
+		if (!current || !current.agreement) return this.#txFail("EXECUTEBUDGET:no-budget");
 
-		// Decrypt the suggestion's agreement with the executing note's own key.
-		// A BM uses businessKeys[budgetID]; a CRD creator uses note.budgetID.
-		let decryptKey = null;
-		if (note.rankPref === "businessManager" && note.businessKeys && note.businessKeys[response.agreement.budgetID]) {
-			decryptKey = note.businessKeys[response.agreement.budgetID];
-		} else if (note.budgetID) {
-			decryptKey = note.budgetID;
-		}
-		if (!decryptKey) {
-			this.errorMessage("EXECUTEBUDGET: no key to decrypt the suggested budget.");
-			return { handled: false, reason: "EXECUTEBUDGET:no-key" };
-		}
+		const merged = { ...this.#txClone(current.agreement), ...this.#txClone(opened.obj.suggestion || {}) };
+		merged.budgetID    = current.agreement.budgetID;
+		merged.budgetItems = current.agreement.budgetItems;
+		merged.stockID     = current.agreement.stockID;
+		merged.budgetType  = current.agreement.budgetType;
 
-		const did = await this.generateKey(10);
-		await this.setPrivateKey(decryptKey, did);
-		const raw = await this.#decrypt(response.recipient, did);
-		if (!this.isJsonable(raw)) {
-			this.errorMessage("EXECUTEBUDGET: could not decrypt the suggested budget.");
-			return { handled: false, reason: "EXECUTEBUDGET:decrypt-failed" };
-		}
-		const suggested = JSON.parse(raw);
+		const signKey = this.#budgetSigningKey(note, current.agreement);
+		if (!signKey) return this.#txFail("EXECUTEBUDGET:no-sign-key", "This note can't sign updates to that budget.");
 
-		// Build a CREATEBUDGET-shaped block.
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "CREATEBUDGET";
-		building.transValue = suggested.value || 0;
-		building.budgetID   = suggested.budgetID;
-		building.agreement  = suggested;
-		building.referenceID  = response.blockID;
-		building.referenceKey = suggested.budgetID;
-
-		// Sign with the executing note's budget key.
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(decryptKey, sid);
-		building.budgetKey  = await this.getPublicKey(sid, true);
-		building.__postSign = { field: "budgetSign", key: decryptKey, text: "__blockID" };
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "UPDATEBUDGET";
+		b.transValue = 0;
+		b.budgetID = merged.budgetID;
+		b.agreement = merged;
+		await this.#txPairWith(b, response, opened.obj.privateKey);
+		b.budgetKey = await this.#publicKeyOf(signKey);
+		b.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -27873,6 +28286,58 @@ static Base64 = {
 		return this.#txVoteCommon(ctx, "UNVOTE");
 	}
 
+	static async #txVote(ctx, kind) {
+		const { note, response } = ctx;
+		const budgetPub = await this.#budgetPubOf(note);
+		if (!budgetPub || !response.agreement || response.agreement.budgetID !== budgetPub) {
+			return this.#txFail(kind + ":wrong-budget", "This stock note does not belong to that budget.");
+		}
+		const opened = await this.#openWith(note.shareKey, response.recipient);
+		if (!opened || !opened.privateKey) return this.#txFail(kind + ":not-shareholder", "This item is not open to this note's shareholder key.");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = kind;
+		b.transValue = 0;
+		b.budgetID = budgetPub;
+		await this.#txPairWith(b, response, opened.privateKey);
+		b.voteID = await this.#rawHash(note.noteAddress + "|" + response.blockID);
+		b.weight = this.#n(note.noteValue);
+		b.agreement = { budgetID: budgetPub, itemID: response.referenceID || "", weight: b.weight };
+		return { handled: true, block: b };
+	}
+
+	static async #txSuggest(ctx, kind) {
+		const { note, details } = ctx;
+		const budgetPub = await this.#budgetPubOf(note);
+		const genesis = budgetPub && await this.#budgetGenesis(budgetPub);
+		if (!genesis || !genesis.shareholderKey || genesis.shareholderKey !== await this.#publicKeyOf(note.shareKey)) {
+			return this.#txFail(kind + ":not-shareholder", "Only a shareholder of this business can make suggestions.");
+		}
+
+		const agreement = this.#txClone(details.agreement || {});
+		agreement.budgetID   = budgetPub;
+		agreement.budgetType = agreement.budgetType || genesis.agreement.budgetType;
+		agreement.name       = agreement.name || genesis.agreement.name;
+		agreement.stockID    = genesis.agreement.stockID;
+		if (kind === "SUGGESTITEM" && !agreement.itemID) agreement.itemID = this.#txRandom(16);
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = kind;
+		b.transValue = 0;
+		b.budgetID = budgetPub;
+		b.agreement = agreement;
+		b.budgetKey = genesis.shareholderKey;
+		b.__postSign = { field: "budgetSign", key: note.shareKey, text: "__blockID" };
+
+		if (kind === "SUGGESTBUDGET") {
+			const owner = genesis.productNote && genesis.productNote.motherKey;
+			const payload = { budgetID: budgetPub, suggestion: agreement };
+			await this.#txAttachRef(b, payload, note);
+			if (typeof owner === "string" && [128, 171].includes(owner.length)) b.recipient = await this.#sealFor(owner, payload);
+		}
+		return { handled: true, block: b };
+	}
+
 	static async #txVoteCommon(ctx, kind) {
 		const { note, details, response, formerBlock } = ctx;
 
@@ -27941,75 +28406,23 @@ static Base64 = {
 	// note so that future BUSINESS/INVEST interactions with the same budget
 	// reuse it.
 	// ──────────────────────────────────────────────────────────────────────────
+	// ═══════════════════════════ GOVERNANCE ═══════════════════════════
 	static async #txHandleBusiness(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		if (!this.#isECDSAKey(note.BMKey)) return this.#txFail("BUSINESS:no-bm-key", "This note has no Business Manager key.");
 
-		if (note.rankPref !== "businessManager") {
-			this.errorMessage("BUSINESS is only allowed on a businessManager-ranked note.");
-			return { handled: false, reason: "BUSINESS:not-bm" };
-		}
-		if (!response || (response.transType !== "ADDITEM" && response.transType !== "UPDATEITEM")) {
-			return { handled: false, reason: "BUSINESS:no-item-response" };
-		}
-		if (!response.agreement || !response.agreement.budgetID) {
-			this.errorMessage("BUSINESS: response has no budgetID.");
-			return { handled: false, reason: "BUSINESS:no-budget-id" };
-		}
-
-		// Ensure the note has a businessKeys map.
-		if (!note.businessKeys || typeof note.businessKeys !== "object") note.businessKeys = {};
-
-		const budgetID = response.agreement.budgetID;
-
-		// Find (or mint) the BM's businessKey for this budget.
-		let businessKey = note.businessKeys[budgetID];
-		if (!businessKey) {
-			businessKey = await this.generateKey(30, true, true);
-			note.businessKeys[budgetID] = businessKey;
-			// Persist immediately so a re-run uses the same key.
-			await this.saveNote(note);
-		}
-
-		// Decrypt the response.recipient with businessKey.
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(businessKey, bid);
-		const raw = await this.#decrypt(response.recipient, bid);
-		if (!this.isJsonable(raw)) {
-			this.errorMessage("BUSINESS: could not decrypt the item's recipient with the BM's businessKey.");
-			return { handled: false, reason: "BUSINESS:decrypt-failed" };
-		}
-		const itemAgreement = JSON.parse(raw);
-		if (!itemAgreement.privateKey) {
-			this.errorMessage("BUSINESS: decrypted agreement has no privateKey.");
-			return { handled: false, reason: "BUSINESS:no-privateKey" };
-		}
-
-		// Sign response.signRef with the item's privateKey.
-		const signedRef = await this.Sign(itemAgreement.privateKey, response.signRef);
-		if (!signedRef) {
-			this.errorMessage("BUSINESS: could not sign the item's signRef.");
-			return { handled: false, reason: "BUSINESS:sign-failed" };
-		}
-
-		// Fresh BM key for blockRef.
-		const fid = await this.generateKey(10);
-		await this.setPrivateKey(itemAgreement.privateKey, fid);
-		const blockRef = await this.getPublicKey(fid, true);
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "BUSINESS";
-		building.transValue = 0;
-		building.budgetID   = budgetID;
-		building.referenceID  = response.blockID;
-		building.referenceKey = response.agreement.budgetID;
-		building.blockRef    = blockRef;
-		building.signRef     = signedRef;
-		building.businessKey = blockRef;   // BM's public identity for this budget
-		building.agreement   = JSON.parse(JSON.stringify(itemAgreement));
-		building.__privateKey	= itemAgreement.privateKey;
-		delete building.agreement.privateKey;
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "BUSINESS";
+		b.transValue = 0;
+		b.budgetID = response.agreement && response.agreement.budgetID;
+		b.referenceID = response.blockID;
+		b.referenceKey = response.referenceID || "";
+		b.blockRef = response.blockRef;
+		b.signRef = this.#txRandom(16);
+		b.businessKey = await this.#publicKeyOf(note.BMKey);
+		b.__postSign = { field: "businessSign", key: note.BMKey, text: "__blockID" };
+		b.agreement = { budgetID: b.budgetID, itemID: response.referenceID || "" };
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -28017,140 +28430,26 @@ static Base64 = {
 	// Faithful port of the GETCREDIT branch.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleGetCredit(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, details, response } = ctx;
+		const a = response.agreement || {};
+		if (!a.offerKey || typeof a.motherKey !== "string") return this.#txFail("GETCREDIT:bad-offer");
 
-		if (!response || response.transType !== "CREDIT") {
-			return { handled: false, reason: "GETCREDIT:no-credit-response" };
-		}
+		let value = this.#n(a.productValue);
+		if (a.canSubscribe === "Yes" && this.#n(details.transValue) > 0 && this.#n(details.transValue) < value) value = this.#n(details.transValue);
+		if (!(value > 0) || value > this.#n(note.noteValue)) return this.#txFail("GETCREDIT:insufficient", "Not enough credit to pay this offer.");
 
-		// ── Decrypt the CREDIT agreement ──
-		const did = await this.generateKey(10);
-		await this.setPrivateKey(note.noteSecret, did);
-		const raw = await this.#decrypt(response.recipient, did);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "GETCREDIT";
+		b.transValue = value;
+		await this.#txPairWith(b, response, a.offerKey, true);
 
-		// ── Verify the name against the response ──
-		if (!raw || (response.agreement && response.agreement.name && response.agreement.name !== raw)) {
-			// Legacy allows name mismatches for non-PRODUCT agreements.
-			if (response.agreement && response.agreement.agreeType === "PRODUCT") {
-				this.errorMessage("We couldn't verify your ownership of this product credit transaction, Please re-try with the correct transaction block");
-				return { handled: false, reason: "GETCREDIT:name-mismatch" };
-			}
-		}
-		const name = raw;
-
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "GETCREDIT";
-		building.transValue = response.transValue;
-		building.recipient  = name;
-		building.agreement  = JSON.parse(JSON.stringify(response.agreement || {}));
-
-		// ── Note value and units ──
-		note.noteValue = parseFloat(note.noteValue) + parseFloat(response.transValue);
-
-		if (building.agreement.units) {
-			if (building.agreement.agreeType === "PRODUCT") {
-				building.agreement.units = parseInt(building.agreement.units) - 1;
-			} else if (building.agreement.agreeType === "SUBSCRIPTION") {
-				if (!note.accountData) note.accountData = {};
-				if (!note.accountData["SUBSCRIBED"]) note.accountData["SUBSCRIBED"] = {};
-
-				const subID = building.agreement.subID;
-				if (!note.accountData["SUBSCRIBED"][subID]) {
-					building.agreement.units = parseInt(building.agreement.units) - 1;
-					note.accountData["SUBSCRIBED"][subID] = {
-						blockID   : response.blockID,
-						value     : response.transValue,
-						totalValue: response.agreement.productValue,
-						subID     : subID,
-					};
-				} else {
-					const subs = note.accountData["SUBSCRIBED"][subID];
-					subs.blockID = response.blockID;
-					subs.value   = parseFloat(subs.value || 0) + parseFloat(response.transValue);
-					note.accountData["SUBSCRIBED"][subID] = subs;
-				}
-				building.agreement.agreeType = "PRODUCT";
-				delete building.agreement.subID;
-				building.transValue = building.agreement.productValue;
-			}
-			building.transType = "CREDIT";
-		} else {
-			building.transType  = "RECIEVE";
-			building.transValue = response.transValue;
-		}
-
-		this.s[note.noteAddress + "_withdrawal_funds"] = parseFloat(response.transValue).toFixed(2);
-
-		// ── Sign blockRef/signRef ──
-		building.agreement.privateKey = await this.generateKey(10, true, true);
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(building.agreement.privateKey, sid);
-		building.blockRef = await this.getPublicKey(sid, true);
-		building.signRef  = await this.generateKey(15);
-
-		const s = JSON.stringify(building.agreement);
-		if (building.agreement.agreeType === "PRODUCT") {
-			building.agreement = JSON.parse(JSON.stringify(building.agreement));
-			building.recipient = details.recipient;
-		} else {
-			building.agreement = await this.hashed(s);
-			building.recipient = this.encrypt(s, details.recipient);
-		}
-
-		return { handled: true, block: building };
+		const payload = { offer: response.blockID, name: a.name, value, buyer: note.noteAddress };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(a.motherKey, payload);
+		b.agreement = { offer: response.blockID, name: a.name, value };
+		return { handled: true, block: b };
 	}
 	
-	// ──────────────────────────────────────────────────────────────────────────
-	// CREDIT (CRD only)
-	// Faithful port of the CREDIT creation path.
-	// ──────────────────────────────────────────────────────────────────────────
-	static async #txHandleCredit(ctx) {
-		const { note, details, formerBlock } = ctx;
-
-		let agreement = details.agreement ? JSON.parse(JSON.stringify(details.agreement)) : null;
-		if (!agreement) {
-			agreement = await this.createAgreement();
-		}
-		if (!agreement.agreeID) {
-			agreement.agreeID = await this.generateKey(15, true, true);
-		}
-
-		if (!note.agreements || typeof note.agreements !== "object") note.agreements = [];
-		note.agreements.push({
-			key:     agreement.privateKey,
-			agreeID: agreement.agreeID,
-		});
-		delete agreement.privateKey;
-
-		agreement.agreeTime = this.currentTime();
-		agreement.privateKey = await this.generateKey(10, true, true);
-		agreement.motherKey  = note.noteAddress;
-
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(agreement.privateKey, bid);
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "CREDIT";
-		building.transValue = details.transValue;
-		building.blockRef   = await this.getPublicKey(bid, true);
-		building.signRef    = await this.generateKey(15);
-
-		const s = JSON.stringify(agreement);
-		if (agreement.agreeType === "PRODUCT") {
-			building.agreement = JSON.parse(JSON.stringify(agreement));
-			building.recipient = details.recipient;
-		} else {
-			building.agreement = await this.hashed(s);
-			building.recipient = this.encrypt(s, details.recipient);
-		}
-
-		building.splitID     = this.Base64.encode(await this.generateKey(32))
-									.toString().slice(0, 32);
-		building.nextSplitID = await this.hashed(await this.calculateNextBlockID(note, building.splitID));
-
-		return { handled: true, block: building };
-	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
 	// EXCHANGE (CRD)
@@ -28284,117 +28583,33 @@ static Base64 = {
 	// note's agreement).
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleMerge(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note } = ctx;
+		const src = ctx.response && ctx.response.transType === "SPLIT" ? ctx.response : (this.mergeNoted && this.mergeNoted.block);
+		if (!src || src.transType !== "SPLIT") return this.#txFail("MERGE:no-split");
 
-		if (!this.mergeNoted || !this.mergeNoted.noteValue ||
-			parseFloat(this.mergeNoted.noteValue) !== parseFloat(details.transValue)) {
-			return { handled: false, reason: "MERGE:value-mismatch" };
+		let payload = ((await this.#txOpenAny(src.recipient, this.#noteKeyRing(note))) || {}).obj || null;
+		if (!payload && this.#set_pass) payload = await this.#openWithPassword(this.#set_pass, src.recipient);
+		if (!payload || !payload.privateKey || !payload.note) {
+			return this.#txFail("MERGE:cannot-open", "Couldn't open the split note. Check the password from the sender.");
 		}
 
-		// ── Ensure mergeNoted.block exists ──
-		if (!this.mergeNoted.block) {
-			this.errorMessage("Can't Merge a Note Without A Reference Block");
-			return { handled: false, reason: "MERGE:no-block" };
+		const child = payload.note;
+		if (Math.abs(this.#n(child.noteValue) - this.#n(src.transValue)) > 1e-9) return this.#txFail("MERGE:value-mismatch");
+		if (child.noteType && child.noteType !== note.noteType) return this.#txFail("MERGE:wrong-credit", "That split note is a different credit type.");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "MERGE";
+		b.transValue = this.#n(src.transValue);
+		await this.#txPairWith(b, src, payload.privateKey);
+
+		for (const k of ["noteBudgets", "profitKeys", "noteProducts", "agreements", "stockNotes", "bondNotes"]) {
+			if (Array.isArray(child[k]) && child[k].length) note[k] = [...(Array.isArray(note[k]) ? note[k] : []), ...child[k]];
 		}
-		const srcBlock = JSON.parse(JSON.stringify(this.mergeNoted.block));
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "MERGE";
-		building.transValue = details.transValue;
-
-		// ── Handle SPLIT / SOLD* source blocks (decrypt to get the child key) ──
-		if (srcBlock.transType === "SPLIT" ||
-			srcBlock.transType === "SOLDBOND" ||
-			srcBlock.transType === "SOLDSTOCK") {
-
-			if (!srcBlock.recipient) {
-				this.errorMessage("No Recipient in a SPLIT Block, block can't be Merged!!!");
-				return { handled: false, reason: "MERGE:no-recipient" };
-			}
-			if (!this.#set_pass) {
-				this.errorMessage("No Password to decrypt the agreement. Use the set_pass property to import password into Scriptbill");
-				return { handled: false, reason: "MERGE:no-pass" };
-			}
-
-			const raw = this.decrypt(srcBlock.recipient, this.#set_pass);
-			if (!this.isJsonable(raw)) {
-				this.errorMessage("Agreement on the SPLIT block could not be successfully decrypted!!!");
-				return { handled: false, reason: "MERGE:decrypt-failed" };
-			}
-			const agreedment = JSON.parse(raw);
-
-			if (agreedment.privateKey) {
-				const id = await this.generateKey(10);
-				await this.setPrivateKey(agreedment.privateKey, id);
-				building.blockRef = await this.getPublicKey(id, true);
-
-				// ── Duplicate-merge guard ──
-				this.blockRef = building.blockRef;
-				const existing = await this.getTransBlock(100, { blockRef: this.blockRef });
-				if (existing.length >= 2) {
-					let lastID = false, merged = false;
-					for (const b of existing) {
-						if (lastID === b.blockID) continue;
-						lastID = b.blockID;
-						if (b.transType === "MERGE") { merged = true; break; }
-					}
-					if (merged) {
-						this.errorMessage("Block With ID " + srcBlock.blockID + " Is Already Merged, Please Try Merging Another Block ");
-						return { handled: false, reason: "MERGE:already-merged" };
-					}
-				}
-
-				if (srcBlock.signRef) {
-					building.signRef = await this.Sign(agreedment.privateKey, srcBlock.signRef);
-				}
-
-				if (agreedment.agreeID) {
-					building.agreement = JSON.parse(JSON.stringify(agreedment));
-					building.agreements[agreedment.agreeID] = building.blockID || "";
-				} else if (agreedment.agreement && agreedment.agreement.agreeID) {
-					building.agreement = JSON.parse(JSON.stringify(agreedment.agreement));
-					building.agreements[agreedment.agreement.agreeID] = building.blockID || "";
-				}
-			}
-		} else {
-			// Control was already with the merger — just record the reference.
-			building.blockRef = srcBlock.blockID;
-			this.successMessage("Successfully added block refernce to MERGE trans block.");
+		for (const k of ["budgetKeys", "shareKeys", "businessKeys", "noteSubs", "holders"]) {
+			if (child[k] && typeof child[k] === "object") note[k] = { ...(note[k] || {}), ...child[k] };
 		}
-
-		// ── Merge the child note fields into the current note ──
-		for (const keyed in this.mergeNoted) {
-			if (keyed === "noteAddress" || keyed === "noteSecret") continue;
-			const val = this.mergeNoted[keyed];
-			if (typeof val === "string") continue;
-
-			if (val && val.length) {
-				if (!note[keyed] || !note[keyed].length) note[keyed] = [];
-				for (let d = 0; d < val.length; d++) note[keyed].push(val[d]);
-			} else if (val && Object.keys(val).length) {
-				if (typeof note[keyed] !== "object") note[keyed] = {};
-				for (const k in val) note[keyed][k] = val[k];
-			}
-		}
-
-		// ── Details agreement (if present) ──
-		if (details.agreement) {
-			let ag = details.agreement;
-			if (typeof ag !== "object" && details.recipient) {
-				const raw = this.decrypt(ag, details.recipient);
-				ag = this.isJsonable(raw) ? JSON.parse(raw) : false;
-			}
-			if (ag) {
-				building.agreement = ag;
-				building.agreements[ag.agreeID] = building.blockID || "";
-			}
-		}
-
-		// ── Note value and type ──
-		if (typeof note.noteValue === "string") note.noteValue = parseFloat(note.noteValue);
-		note.noteValue += parseFloat(details.transValue);
-
-		return { handled: true, block: building };
+		this.mergeNoted = null;
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -28403,64 +28618,52 @@ static Base64 = {
 	//
 	// Requires this.#splitNote to be set (by splitNote()).
 	// ──────────────────────────────────────────────────────────────────────────
+	// ═══════════════════════════ SPLIT / MERGE ═══════════════════════════
 	static async #txHandleSplit(ctx) {
-		const { note, details, formerBlock } = ctx;
-
-		if (!this.#splitNote) {
-			return { handled: false, reason: "SPLIT:no-splitNote" };
+		const { note, details } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0) || amount > this.#n(note.noteValue)) {
+			return this.#txFail("SPLIT:bad-amount", "You can't split more than this note holds.");
 		}
 
-		// ── Sum the existing agreement values ──
-		let agrees = {}, value = 0;
-		if (Object.keys(ctx.formerBlock && ctx.formerBlock.agreements || {}).length > 0) {
-			for (const agreeID in ctx.formerBlock.agreements) {
-				const blk = await this.getTransBlock(1, { blockID: ctx.formerBlock.agreements[agreeID] });
-				if (blk.length && blk[0].blockID && blk[0].agreement) {
-					agrees = JSON.parse(JSON.stringify(blk[0].agreement));
-					value += parseFloat(agrees.value || 0);
-				}
-			}
+		const child = this.#txClone(this.#splitNote);
+		if (!this.#isRSAPrivate(child.noteSecret)) {
+			child.noteSecret  = await this.generateKey(50, true);
+			child.noteAddress = await this.#publicKeyOf(child.noteSecret);
 		}
+		const childBlockKey = await this.generateKey(30, true, true);
 
-		// ── Guard ──
-		if (!this[this.#odogwu] && parseFloat(details.transValue) > (parseFloat(note.noteValue) - value)) {
-			this.errorMessage("Error Generating Transaction. Can't generate a Child note with Value " + details.transValue + " From Note with Value of " + note.noteValue);
-			return { handled: false, reason: "SPLIT:exceeds-note" };
-		}
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "SPLIT";
+		b.transValue = amount;
+		b.splitID = this.#txRandom(24);
+		b.childBlockKey = await this.#publicKeyOf(childBlockKey);
+		b.__splitFor = { secret: child.noteSecret };
 
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "SPLIT";
-		building.transValue = details.transValue;
+		Object.assign(child, {
+			noteValue   : amount,
+			referee     : note.walletID,
+			blockID     : b.splitID,
+			blockKey    : childBlockKey,
+			walletID    : child.walletID || note.walletID,
+			noteType    : note.noteType,
+			noteServer  : note.noteServer,
+			noteSalt    : this.#txRandom(192),
+			noteFormular: this.generateRandomNumberAsString(32),
+		});
 
-		// ── Note adjustments ──
-		note.noteValue = parseFloat(note.noteValue) - parseFloat(details.transValue);
-		this.#splitNote.noteValue = details.transValue;
+		const payload = { note: child };
+		await this.#txAttachRef(b, payload, note);
+		const r = details.recipient;
+		if (typeof r === "string" && [128, 171].includes(r.length)) b.recipient = await this.#sealFor(r, payload);
+		else if (typeof r === "string" && r.length >= 8) b.recipient = await this.#sealWithPassword(r, payload);
+		else return this.#txFail("SPLIT:no-recipient", "SPLIT needs a recipient note address or a password of at least 8 characters.");
 
-		if (!note.referer) note.referer = await this.generateKey(15);
-		this.#splitNote.referee = note.walletID;
-
-		// ── Encrypt the split note for the recipient ──
-		if (details.agreement && details.recipient && typeof details.agreement === "object") {
-			details.agreement.privateKey = await this.generateKey(10, true, true);
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(details.agreement.privateKey, id);
-			details.agreement.note = JSON.parse(JSON.stringify(this.#splitNote));
-
-			const s = JSON.stringify(details.agreement);
-			building.agreement = await this.hashed(s);
-			building.recipient = this.encrypt(s, details.recipient);
-			building.blockRef  = await this.getPublicKey(id, true);
-			building.signRef   = await this.generateKey(10);
-		}
-
-		// ── splitID / nextSplitID ──
-		building.splitID     = this.Base64.encode(await this.generateKey(32))
-									.toString().slice(0, 32);
-		building.nextSplitID = await this.hashed(await this.calculateNextBlockID(this.#splitNote, building.splitID));
-
-		return { handled: true, block: building };
+		b.agreement = await this.#rawHash(this.#canon({ splitID: b.splitID, value: amount }));
+		this.#splitNote = child;
+		return { handled: true, block: b };
 	}
+
 	
 	// ──────────────────────────────────────────────────────────────────────────
 	// PUBLISHADVERT (CRD only; response to ADVERT)
@@ -28668,41 +28871,78 @@ static Base64 = {
 	//   4. Encrypt the agreement for the advert's recipient (a public key
 	//      derived from the fresh private key).
 	// ──────────────────────────────────────────────────────────────────────────
+	// ═══════════════════════════ ADVERTS ═══════════════════════════
 	static async #txHandleAdvert(ctx) {
-		const { note, details, formerBlock } = ctx;
-
-		if (!note.noteType || !note.noteType.includes("CRD")) {
-			return { handled: false, reason: "ADVERT:not-credit-note" };
+		const { note, details } = ctx;
+		const a = this.#txClone(details.agreement);
+		const amount = this.#n(details.transValue);
+		if (!a || !a.advertID || !(amount > 0) || amount > this.#n(note.noteValue)) {
+			return this.#txFail("ADVERT:bad-request", "An advert needs an advertID and enough credit to fund it.");
 		}
-		if (!details.agreement || !details.agreement.advertID) {
-			return { handled: false, reason: "ADVERT:no-agreement" };
+		a.viewers      = Math.max(1, parseInt(a.viewers) || 1);
+		a.publishers   = Math.max(1, parseInt(a.publishers) || 1);
+		a.viewersShare = this.#n(a.viewersShare);
+		a.publishShare = this.#n(a.publishShare);
+		if (a.viewersShare < 0 || a.publishShare < 0 || a.viewersShare + a.publishShare > 1) {
+			return this.#txFail("ADVERT:bad-shares", "Viewer and publisher shares must add up to 100% or less.");
 		}
-		if (parseFloat(details.transValue) > parseFloat(note.noteValue)) {
-			this.errorMessage("Transaction Can't Be Completed, Because Your Note Value is Too Low!");
-			return { handled: false, reason: "ADVERT:insufficient" };
-		}
 
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "ADVERT";
-		building.transValue = details.transValue;
-		building.agreement  = JSON.parse(JSON.stringify(details.agreement));
-
-		// Fresh advert key — viewers/publishers will use its public half to
-		// decrypt.
-		building.agreement.privateKey = await this.generateKey(10, true);
-		const id = await this.generateKey(10);
-		await this.setPrivateKey(building.agreement.privateKey, id);
-		const pub = await this.getPublicKey(id);
-
-		// Encrypt the agreement for the recipient (the advert's broadcast key).
-		building.recipient = this.encrypt(JSON.stringify(building.agreement), pub);
-
-		// Debit.
-		note.noteValue = parseFloat(note.noteValue) - parseFloat(details.transValue);
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "ADVERT";
+		b.transValue = amount;
+		b.productID = a.productID || "";
+		a.advertKey = await this.#txAttachRef(b, null, note);   // public by design: any viewer can pair
+		b.agreement = a;
+		return { handled: true, block: b };
 	}
-	
+
+	static async #txAdvertPayout(ctx, kind) {
+		const { note, details, response } = ctx;
+		const a = response.agreement || {};
+		if (!a.advertKey) return this.#txFail(kind + ":bad-advert");
+
+		const viewers = Math.max(1, parseInt(a.viewers) || 1);
+		const value = this.#n(response.transValue);
+		const siblings = (await this.getTransBlock(500, { referenceID: response.blockID })).filter((x) => !this.isRejectedBlock(x.blockID));
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = kind;
+
+		if (kind === "VIEWADVERT") {
+			const acct = ((await this.getAccountData()) || {})[note.noteAddress] || {};
+			const scope = String(a.scope || "WORLD").toUpperCase();
+			if (scope !== "WORLD" && !["country", "city", "zipCode", "state", "address"]
+				.some((f) => acct[f] && String(acct[f]).toUpperCase().includes(scope))) {
+				return this.#txFail("VIEWADVERT:out-of-scope", "This advert is not shown in your location.");
+			}
+			if (Array.isArray(a.interest) && a.interest.length && Array.isArray(acct.userInterest) && acct.userInterest.length &&
+				!acct.userInterest.some((i) => a.interest.includes(i))) {
+				return this.#txFail("VIEWADVERT:not-interested", "This advert doesn't match your interests.");
+			}
+			const views = siblings.filter((x) => x.transType === "VIEWADVERT");
+			if (views.length >= viewers) return this.#txFail("VIEWADVERT:budget-reached", "This advert's viewer budget is used up.");
+			b.viewerID = await this.#rawHash(note.noteAddress + "|" + response.blockID);
+			if (views.some((x) => x.viewerID === b.viewerID)) return this.#txFail("VIEWADVERT:already-viewed", "You've already been paid for this advert.");
+			b.transValue = value * this.#n(a.viewersShare) / viewers;
+			b.advertPublishers = details.publisherServer || location.origin;
+			if (this.alertDetails) await this.viewAdvert(a).catch(() => null);
+		} else {
+			const pubUrl = details.publisherServer || location.origin;
+			const views = siblings.filter((x) => x.transType === "VIEWADVERT" && x.advertPublishers === pubUrl).length;
+			const paid = siblings.filter((x) => x.transType === "PUBLISHADVERT" && x.advertPublishers === pubUrl)
+				.reduce((s, x) => s + this.#n(x.transValue), 0);
+			const allPaid = siblings.filter((x) => x.transType === "PUBLISHADVERT").reduce((s, x) => s + this.#n(x.transValue), 0);
+			let owed = views * (value * this.#n(a.publishShare) / viewers) - paid;
+			owed = Math.min(owed, value * this.#n(a.publishShare) - allPaid);
+			if (!(owed > 0)) return this.#txFail("PUBLISHADVERT:nothing-owed", "No new views to be paid for on this site.");
+			b.transValue = owed;
+			b.advertPublishers = pubUrl;
+		}
+
+		await this.#txPairWith(b, response, a.advertKey);
+		b.agreement = { advertID: a.advertID, productID: a.productID || "" };
+		return { handled: true, block: b };
+	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
 	// BONDRECIEVE (BND note, receiver of BONDPAY)
@@ -29350,6 +29590,90 @@ static Base64 = {
 
 		return { handled: true, block: building };
 	}
+
+		// ═══════════════════════════ EXCHANGE ═══════════════════════════
+	static async #txHandleExchangeSell(ctx) {
+		const { note, details } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0) || amount > this.#n(note.noteValue)) return this.#txFail("EXCHANGE:insufficient", "Not enough credit to exchange.");
+		if (typeof details.payTo !== "string" || ![128, 171].includes(details.payTo.length)) {
+			return this.#txFail("EXCHANGE:no-payTo", "Give the address of your note that should receive the bought credit (payTo).");
+		}
+
+		const sell = await this.getCurrentExchangeNote(note.noteType);
+		const buy  = await this.getCurrentExchangeNote(details.buyCredit);
+		if (!sell || !sell.exchangeID || !buy || !buy.exchangeID) return this.#txFail("EXCHANGE:no-market", "One of the exchange markets was not found.");
+		const si = this.#marketIndex(sell), bi = this.#marketIndex(buy);
+		if (!(si > 0 && bi > 0)) return this.#txFail("EXCHANGE:no-price", "Market prices are not available right now.");
+		const buyAmount = amount * bi / si;
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "EXCHANGE";
+		b.transValue = amount;
+		b.exchangeSide = "sell";
+		b.buyCredit = details.buyCredit;
+		b.buyAmount = buyAmount;
+		b.payTo = details.payTo;
+
+		const ex = this.#txClone(sell);
+		ex.exchangeValue = this.#n(ex.exchangeValue) + amount;     // supply returns to the sell market
+		b.exchangeNote = ex;
+		b.buyExchangeNote = this.#txClone(buy);
+
+		const payload = { buyAmount, payTo: details.payTo };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(buy.exchangeID, payload);
+		return { handled: true, block: b };
+	}
+
+	// Run as the buy market's public note (see fulfillExchange). Value 0 for that note.
+	static async #txHandleExchangeBuy(ctx) {
+		const { note, response } = ctx;
+		if (!this.#isExchangeMarketMining || note.noteType !== response.buyCredit) return this.#txFail("EXCHANGE:wrong-market");
+		const opened = await this.#openWith(note.noteSecret, response.recipient);
+		if (!opened || !opened.privateKey) return this.#txFail("EXCHANGE:not-addressed");
+
+		const amt = this.#n(response.buyAmount);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "EXCHANGE";
+		b.transValue = amt;
+		b.exchangeSide = "buy";
+		b.billed = false;
+		await this.#txPairWith(b, response, opened.privateKey, true);
+
+		const ex = this.#txClone(ctx.currentNote || note);
+		if (this.#n(ex.exchangeValue) >= amt) ex.exchangeValue = this.#n(ex.exchangeValue) - amt;
+		else ex.demandValue = this.#n(ex.demandValue) + amt;
+		b.exchangeNote = ex;
+
+		const payload = { value: amt, sellBlock: response.blockID };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(response.payTo, payload);
+		return { handled: true, block: b };
+	}
+
+	// ═══════════════════════════ CREDIT OFFERS ═══════════════════════════
+	// CREDIT: a seller's offer (value 0). GETCREDIT: a buyer pays it (−). The seller receives with RECIEVE.
+	static async #txHandleCredit(ctx) {
+		const { note, details } = ctx;
+		const a = this.#txClone(details.agreement || {});
+		const price = this.#n(a.productValue ?? details.transValue);
+		if (!a.name || !(price > 0)) return this.#txFail("CREDIT:bad-offer", "An offer needs a name and a price.");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "CREDIT";
+		b.transValue = price;
+		a.productValue = price;
+		a.units = parseInt(a.units) > 0 ? parseInt(a.units) : undefined;
+		a.motherKey = note.noteAddress;
+		a.agreeType = a.agreeType || "PRODUCT";
+		a.offerKey = await this.#txAttachRef(b, null, note);   // public by design: any buyer can pair
+		b.agreement = a;
+		return { handled: true, block: b };
+	}
+
+	
+
 	// ──────────────────────────────────────────────────────────────────────────
 	// CREATE
 	// ──────────────────────────────────────────────────────────────────────────
@@ -29437,46 +29761,27 @@ static Base64 = {
 	// SEND: simple
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleSendSimple(ctx) {
-		const { note, details, formerBlock } = ctx;
-		const building = JSON.parse(JSON.stringify(formerBlock));
-
-		// Agreement.
-		let agreement = JSON.parse(JSON.stringify(details.agreement || {}));
-		if (!agreement.agreeID) {
-			agreement = await this.createAgreement("", building);
-			if (!note.agreements || typeof note.agreements !== "object") note.agreements = [];
-			note.agreements.push({
-				agreeID: agreement.agreeID,
-				key: agreement.privateKey,
-				signKey: agreement.senderSignKey,
-			});
-			building.__privateKey	= agreement.privateKey;
-			delete agreement.privateKey;
-			delete agreement.senderSignKey;
+		const { note, details } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("SEND:bad-amount", "Enter an amount greater than zero.");
+		if (amount > this.#n(note.noteValue)) return this.#txFail("SEND:insufficient", "Your note does not have enough credit for this transfer.");
+		if (typeof details.recipient !== "string" || ![128, 171].includes(details.recipient.length)) {
+			return this.#txFail("SEND:bad-recipient", "The recipient is not a valid Scriptbill note address.");
 		}
 
-		// Block references.
-		const privKey = this.#privateKey ? this.#privateKey : await this.generateKey(20, true, true);
-		const id = await this.generateKey(10);
-		await this.setPrivateKey(privKey, id);
-		building.blockRef = await this.getPublicKey(id, true);
-		building.signRef  = await this.generateKey(20);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "SEND";
+		b.transValue = amount;
 
-		// Encrypt the agreement for the recipient.
-		agreement.privateKey = privKey;
-		const idR = await this.generateKey(10);
-		await this.setPublicKey(details.recipient, idR);
-		building.recipient = details.recipient.length === 171
-			? await this.#encrypt(JSON.stringify(agreement), idR)
-			: this.encrypt(JSON.stringify(agreement), this.publicKey[idR]);
+		const agreement = this.#storeAgreementKey(note,
+			details.agreement && details.agreement.agreeID ? this.#txClone(details.agreement) : await this.createAgreement("", b));
+		agreement.value = amount;
 
-		building.transType  = "SEND";
-		building.transValue = details.transValue;
-
-		// Bill the note.
-		note.noteValue = parseFloat(note.noteValue) - parseFloat(details.transValue);
-
-		return { handled: true, block: building, note, currentNote: ctx.currentNote };
+		await this.#txAttachRef(b, agreement, note);
+		b.recipient = await this.#sealFor(details.recipient, agreement);
+		delete agreement.privateKey;
+		b.agreement = await this.#rawHash(this.#canon(agreement));
+		return { handled: true, block: b };
 	}
 
 	// ──────────────────────────────────────────────────────────────────────────
@@ -29495,7 +29800,11 @@ static Base64 = {
 	// UPDATE — legacy-delegated for now
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleUpdate(ctx) {
-		return { handled: false, reason: "UPDATE:legacy-delegate" };
+		await this.#updateNote(ctx.note, ctx.details);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "UPDATE";
+		b.transValue = 0;
+		return { handled: true, block: b };
 	}
 
 	
@@ -29506,155 +29815,82 @@ static Base64 = {
 	// or null on failure (caller emits the error).
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txPrepare(details, note, response) {
-		// 1. Get the current note if available (same guard as legacy).
-		if (
-			(!this.#note && this.s.currentNote) ||
-			(this.s.currentNote && !this.s.currentNote.includes(this.#note.walletID)
-				&& !this.s.currentNote.includes(this.#note.noteAddress)
-				&& !this.#isExchangeMarketMining) ||
-			(!this.#isExchangeMarketMining && !this.#note && this.s.currentNote)
-		) {
+		if ((!this.#note && this.s.currentNote) ||
+			(this.s.currentNote && this.#note && !this.s.currentNote.includes(this.#note.walletID) &&
+				!this.s.currentNote.includes(this.#note.noteAddress) && !this.#isExchangeMarketMining) ||
+			(!this.#isExchangeMarketMining && !this.#note && this.s.currentNote)) {
 			this.#note = await this.#getCurrentNote();
 		}
 
-		// 2. Fill in walletID (same as legacy).
-		if ((typeof this.walletID == "object" || !this.walletID) && this.#note && this.#note.walletID) {
-			this.walletID = this.#note.walletID;
-		}
-
-		// 3. Bail if we have no note at all.
-		if (!this.#note) {
-			this.errorMessage("Scriptbill cannot generate a transaction block without a valid Scriptbill note data!");
-			try { this.#note = JSON.parse(JSON.stringify(note)); } catch (e) { console.error(e); return null; }
-		}
-
-		// 4. Localize note/details (deep-clone; note first, details next).
-		note    = JSON.parse(JSON.stringify(note ? note : this.#note));
-		details = JSON.parse(JSON.stringify(details ? details : this.details));
-		this.#note = JSON.parse(JSON.stringify(note));
-
-		// 5. Sync walletID from note.
-		if (note && (!this.walletID || this.walletID != note.walletID) && note.transType != "CREATE") {
-			this.walletID = note.walletID;
-		}
-
-		// 6. Ensure details + walletID.
-		if (!details || !this.walletID) {
-			this.errorMessage("Scriptbill cannot generate a transaction block without a valid user detail input!");
+		note    = this.#txClone(note || this.#note || null);
+		details = this.#txClone(details || this.details || null);
+		if (!note || !details) {
+			this.errorMessage("Scriptbill cannot generate a transaction block without a note and transaction details.");
 			return null;
 		}
+		this.#note = this.#txClone(note);
+		if (note.walletID) this.walletID = note.walletID;
+		if (!this.walletID) { this.errorMessage("This note has no wallet ID."); return null; }
+		this.s.walletID = this.walletID;
 
-		// 7. Resolve exchange note (currentNote).
-		if ((!this.#currentNote || this.#currentNote.noteType != note.noteType) && !this.#isExchangeMarketMining) {
+		if (!response && this.response && this.response.blockID) response = this.#txClone(this.response);
+
+		if (!this.#isExchangeMarketMining && (!this.#currentNote || this.#currentNote.noteType !== note.noteType)) {
 			this.#currentNote = await this.getCurrentExchangeNote(note.noteType);
 		}
-
-		// 8. Normalize the response arg.
-		if (this.response && this.response.blockID && !response) {
-			response = JSON.parse(JSON.stringify(this.response));
-		}
-
-		// 9. Persist walletID to session.
-		if (this.walletID) this.s.walletID = this.walletID;
-
-		// 10. If no recipient for non-other types, reset to UPDATE.
-		if (
-			(!details.recipient || details.recipient == note.noteAddress) &&
-			!this.#otherTrans.includes(details.transType) &&
-			details.transType != "WITHDRAW" &&
-			details.transType != "MERGE"
-		) {
-			this.errorMessage("Transaction resetted to update because we didn't find a recipient the " + details.transType + " Transaction.");
-			details.recipient = note.noteAddress;
-			details.transType = "UPDATE";
-			details.transValue = 0;
-		}
-
-		// 11. Mother keys (needed for fiat and by several handlers).
-		const motherKeys = await this.#generateMotherKeys();
-
-		// 12. Resolve formerBlock (same order as legacy: persistent → network → session cache → default).
-		this.blockID = note.blockID;
-		let formerBlock = await this.resolvePersistentData(note.blockID);
-		if (!formerBlock) {
-			formerBlock = await this.getTransBlock(1, { blockID: note.blockID });
-			formerBlock = formerBlock[0];
-		}
-		if (this.formerBlock && this.formerBlock.blockID && this.formerBlock.blockID == note.blockID) {
-			formerBlock = JSON.parse(JSON.stringify(this.formerBlock));
-		}
-		if (!formerBlock && this.formerBlock) {
-			formerBlock = JSON.parse(JSON.stringify(this.formerBlock));
-		}
-		
-		if( ! formerBlock && this.l.currentBlock && this.l.currentBlock.includes( note.blockID) ){
-			formerBlock 		= JSON.parse( this.l.currentBlock );
-		}
-
-		// 13. Subtract unexecuted reference transactions from the note value.
-		if (formerBlock && formerBlock.nextBlockID) {
-			const referenceBlock = await this.getTransBlock(1, { referenceID: formerBlock.nextBlockID });
-			if (referenceBlock && referenceBlock.length) {
-				const processedKeys = [];
-				for (let v = 0; v < referenceBlock.length; v++) {
-					const rb = referenceBlock[v];
-					let value = rb.transValue;
-					if (rb.referenceKey && !processedKeys.includes(rb.referenceKey)) {
-						const blk = await this.getTransBlock(1, { blockID: formerBlock.agreements[rb.referenceKey] });
-						if (!blk[0]) continue;
-						const agree = blk[0].agreement;
-						if (agree && agree.value && !agree.isPeriodic) value = agree.value;
-						else if (agree && agree.isPeriodic) value = parseFloat(agree.value) / parseInt(agree.times);
-						else if (!agree) value = 0;
-						processedKeys.push(rb.referenceKey);
-						note.noteValue = parseFloat(note.noteValue) - parseFloat(value);
-					}
-				}
-			}
-		}
-
-		// 14. Remember the outgoing recipient (used by #runRecipientClient).
-		if (details.recipient) this.#Reipient = details.recipient;
-
-		// 15. Bail-out / CREATE fallback when there is no former block.
-		if ((formerBlock == undefined || !formerBlock || !formerBlock.blockID) && !this.#isExchangeMarketMining) {
-			if (this.l[note.noteAddress + "_current_block"]) {
-				formerBlock = JSON.parse(this.l[note.noteAddress + "_current_block"]);
-			} else if (details.transType == "CREATE" || details.transType == "CREATEBUDGET") {
-				formerBlock = JSON.parse(JSON.stringify(this.defaultBlock));
-			} else {
-				this.errorMessage("No Former Block was found on Your Note While Running The Transaction. Please ensure your internet connection is good so as to fetch your block from the network.");
-				if (note.noteValue == 0) {
-					details.transType = "CREATE";
-					details.recipient = "";
-					details.transValue = 0;
-					formerBlock = JSON.parse(JSON.stringify(this.defaultBlock));
-				} else return null;
-			}
-		} else if (this.#isExchangeMarketMining) {
-			formerBlock = await this.getTransBlock(1, { noteTypeS: note.noteType, noteType: note.noteType });
-			formerBlock = formerBlock[0];
-		}
-
-		if (formerBlock && formerBlock.blockID && formerBlock.nextBlockID) {
-			this.formerBlock = JSON.parse(JSON.stringify(formerBlock));
-		}
-
-		// 16. Retest exchange note.
-		if (!this.#currentNote) this.#currentNote = await this.getCurrentExchangeNote(note.noteType);
-		if ((!this.#currentNote || typeof this.#currentNote != "object") && !this.#isExchangeMarketMining) {
-			this.errorMessage("No Current Note in Your Transaction rendering it invalid");
+		const currentNote = this.#txClone(this.#currentNote || null);
+		if (!currentNote && !this.#isExchangeMarketMining && details.transType !== "CREATE") {
+			this.errorMessage("No exchange market found for " + note.noteType + ".");
 			return null;
 		}
-		const currentNote = JSON.parse(JSON.stringify(this.#currentNote));
 
-		// 17. Inherit interest settings from former block.
-		if (formerBlock && !this.#isExchangeMarketMining && formerBlock.interestRate) {
-			this.interestRate = formerBlock.interestRate;
-			if (formerBlock.interestType) this.interestType = formerBlock.interestType;
+		// ── parent block (normal chain, or a split/quote child's genesis) ──
+		let parent = null;
+		if (note.blockID) {
+			parent = await this.resolvePersistentData(note.blockID).catch(() => null);
+			if (!parent || !parent.blockID) parent = (await this.getTransBlock(1, { blockID: note.blockID }))[0] || null;
+			if ((!parent || !parent.blockID) && this.l[note.noteAddress + "_current_block"]) {
+				try {
+					const c = JSON.parse(this.l[note.noteAddress + "_current_block"]);
+					if (c && c.blockID === note.blockID) parent = c;
+				} catch (_) {}
+			}
+			if (!parent || !parent.blockID) parent = (await this.getTransBlock(1, { splitID: note.blockID }))[0] || null;
+			if (parent && !parent.blockID) parent = null;
 		}
 
-		return { note, details, response, currentNote, formerBlock, motherKeys };
+		if (!parent && !["CREATE", "CREATEBUDGET"].includes(details.transType) &&
+			this.#n(note.noteValue) !== 0 && !this.#isExchangeMarketMining) {
+			this.errorMessage("Your note's last block could not be found. Connect to the internet and try again.");
+			return null;
+		}
+
+		const viaSplit = !!(parent && parent.splitID && parent.splitID === note.blockID && parent.blockID !== note.blockID);
+
+		// ── deductions owed before this block ──
+		let settles = [];
+		if (parent && !viaSplit) {
+			note.noteValue = this.#n(note.noteValue) - await this.#autoDeductions(parent);
+			const pending = await this.#pendingSettlements(note).catch(() => []);
+			settles = pending.map((p) => p.id);
+			note.noteValue -= pending.reduce((s, p) => s + p.value, 0);
+		}
+
+		if (parent && !this.#isExchangeMarketMining && parent.interestRate) {
+			this.interestRate = parent.interestRate;
+			if (parent.interestType) this.interestType = parent.interestType;
+		}
+		if (details.recipient) this.#Reipient = details.recipient;
+		this.formerBlock = parent ? this.#txClone(parent) : null;
+
+		const motherKeys = null;//await this.#generateMotherKeys().catch(() => ({}));
+
+		return {
+			note, details, response, currentNote, motherKeys, viaSplit, settles,
+			parentBlock    : parent,                      // real parent (chain maths)
+			formerBlock    : this.#txBaseBlock(parent),   // clean base for handlers
+			startNoteValue : this.#n(note.noteValue),
+		};
 	}
 	
 	static async #txCheckRecieve(ctx){
@@ -30085,131 +30321,49 @@ static Base64 = {
 	//     market's budgetID), not the BM's address.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleInvestReceive(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		const chain = await this.#openWith(note.noteSecret, response.recipient);
+		if (!chain || !chain.privateKey) return this.#txFail("INVESTRECIEVE:not-addressed");
 
-		if (!note.noteType || !note.noteType.includes("CRD")) {
-			return { handled: false, reason: "INVESTRECIEVE:not-credit-note" };
-		}
-		if (!response || response.transType !== "INVEST") {
-			return { handled: false, reason: "INVESTRECIEVE:no-invest-response" };
-		}
-		if (!response.agreement || !response.agreement.budgetID) {
-			this.errorMessage("INVESTRECIEVE: INVEST has no budgetID.");
-			return { handled: false, reason: "INVESTRECIEVE:no-budget-id" };
-		}
-
-		// ── Decrypt INVEST.recipient with the note's own secret ──
-		const did = await this.generateKey(10);
-		await this.setPrivateKey(note.noteSecret, did);
-		const raw = await this.#decrypt(response.recipient, did);
-		if (!this.isJsonable(raw)) {
-			this.errorMessage("INVESTRECIEVE: could not decrypt INVEST.recipient.");
-			return { handled: false, reason: "INVESTRECIEVE:decrypt-failed" };
-		}
-		const chain = JSON.parse(raw);
-		if (!chain.investKey) {
-			this.errorMessage("INVESTRECIEVE: decrypted agreement has no investKey.");
-			return { handled: false, reason: "INVESTRECIEVE:no-investKey" };
-		}
-
-		// ── Sign INVEST.signRef with investKey ──
-		const signedRef = await this.Sign(chain.investKey, response.signRef);
-		if (!signedRef) {
-			this.errorMessage("INVESTRECIEVE: could not sign INVEST.signRef.");
-			return { handled: false, reason: "INVESTRECIEVE:sign-failed" };
-		}
-
-		// ── Find the businessManager via the BUSINESS reference ──
-		const itemRefID = response.referenceID;
-		const bizRefs = await this.getTransBlock(5, {
-			transType: "BUSINESS",
-			referenceID: itemRefID,
-		});
-		if (!bizRefs || !bizRefs.length) {
-			this.errorMessage("INVESTRECIEVE: no BUSINESS reference found for INVEST.");
-			return { handled: false, reason: "INVESTRECIEVE:no-business-ref" };
-		}
-		const businessKey = bizRefs[0].businessKey;
-		if (!businessKey) {
-			this.errorMessage("INVESTRECIEVE: BUSINESS reference has no businessKey.");
-			return { handled: false, reason: "INVESTRECIEVE:no-businessKey" };
-		}
-
-		// ── Resolve the budget block ──
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(note.budgetID, bid);
-		const budgetPub = await this.getPublicKey(bid);
+		const budgetPub = await this.#budgetPubOf(note);
+		if (budgetPub !== response.budgetID) return this.#txFail("INVESTRECIEVE:not-owner");
 		const budgetBlock = await this.getCurrentBudgetBlock(budgetPub);
-		if (!budgetBlock || !budgetBlock.agreement) {
-			this.errorMessage("INVESTRECIEVE: budget block not found.");
-			return { handled: false, reason: "INVESTRECIEVE:no-budget-block" };
-		}
-		const budget = budgetBlock.agreement;
+		if (!budgetBlock || !budgetBlock.agreement) return this.#txFail("INVESTRECIEVE:no-budget");
 
-		// ── Determine the stock note's motherKey ──
-		// Per your spec: the exchange market's budgetID (the governmental
-		// budget that backs note.noteType), NOT the BM's note address.
-		const exchangeNote = await this.getCurrentExchangeNote(note.noteType);
-		const motherBudgetID = exchangeNote && exchangeNote.budgetID
-			? exchangeNote.budgetID
-			: budgetPub;
+		const biz = (await this.getTransBlock(5, { transType: "BUSINESS", referenceID: response.referenceID }))
+			.find((x) => x && typeof x.businessKey === "string" && x.businessKey.length === 128);
+		if (!biz) return this.#txFail("INVESTRECIEVE:no-business", "No Business Manager has signed this item.");
 
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "INVESTRECIEVE";
-		building.transValue = response.transValue;
-		building.budgetID   = budget.budgetID;
-		building.referenceID  = response.blockID;
-		building.referenceKey = chain.agreeID;
+		const amount = this.#n(response.transValue);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "INVESTRECIEVE";
+		b.transValue = amount;
+		b.budgetID = budgetPub;
+		b.productID = chain.productID;
+		await this.#txPairWith(b, response, chain.privateKey, true);
 
-		// ── Bump the product note's exchange value ──
-		if (budgetBlock.productNote) {
-			const productNote = JSON.parse(JSON.stringify(budgetBlock.productNote));
-			productNote.exchangeValue = (
-				parseFloat(productNote.exchangeValue || 0) + parseFloat(response.transValue)
-			).toString();
-			productNote.transType = "INVESTRECIEVE";
-			building.productNote = productNote;
-		}
+		let pn = (await this.getCurrentExchangeNote(chain.stockID).catch(() => null)) || budgetBlock.productNote;
+		if (pn) { pn = this.#txClone(pn); pn.exchangeValue = this.#n(pn.exchangeValue) + amount; b.productNote = pn; }
 
-		// ── Credit the note ──
-		note.noteValue = parseFloat(note.noteValue) + parseFloat(response.transValue);
+		const ex = await this.getCurrentExchangeNote(note.noteType).catch(() => null);
+		const { stock, pay } = this.#txStockShares(budgetBlock.agreement, amount, false);
+		const saleKey = await this.generateKey(10, true, true);
+		b.saleKey = await this.#publicKeyOf(saleKey);
 
-		// ── Re-encrypt the chain agreement for the BM ──
-		const bmAgreement = {
-			agreeID      : chain.agreeID,
-			budgetID     : budget.budgetID,
-			budgetKey    : chain.budgetKey,
-			itemID       : chain.itemID,
-			productID    : chain.productID,
-			stockID      : chain.stockID,
-			stock        : parseFloat(details.stock) || 0,
-			pay          : parseFloat(details.pay)   || parseFloat(response.transValue) || 0,
-			agreeType    : "STOCK",
-			transValue   : response.transValue,
-			transTime    : this.currentTime(),
-			senderID     : response.blockID,
-			senderKey    : businessKey,
-			motherKey    : motherBudgetID,   // exchange market budget ID
-			isInvest     : true,
-			investKey    : chain.investKey,  // ← same key so QUOTESTOCK can sign
+		const secret = {
+			budgetID : budgetPub,
+			stockID  : chain.stockID || budgetBlock.agreement.stockID,
+			stock, pay, value: amount,
+			shareKey : (note.shareKeys || {})[budgetPub] || "",
+			saleKey,
+			motherKey: ex && ex.budgetID ? ex.budgetID : budgetPub,   // exchange market budget ID
+			agreeType: "STOCK",
+			isInvest : true,
 		};
-
-		const rid = await this.generateKey(10);
-		await this.setPublicKey(businessKey, rid);
-		building.recipient = this.encrypt(JSON.stringify(bmAgreement), await this.getPublicKey(rid, true));
-
-		// ── blockRef/signRef ──
-		// blockRef = public half of investKey (same as INVEST.blockRef).
-		const iid = await this.generateKey(10);
-		await this.setPrivateKey(chain.investKey, iid);
-		building.blockRef = await this.getPublicKey(iid, true);
-		// signRef = the signature we just computed (the chain's second link).
-		building.signRef  = signedRef;
-
-		building.agreement = JSON.parse(JSON.stringify(budget));
-
-		return { handled: true, block: building };
+		await this.#txAttachRef(b, secret, note);
+		b.recipient = await this.#sealFor(biz.businessKey, secret);
+		b.agreement = { budgetID: budgetPub, stockID: secret.stockID };
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -30237,188 +30391,72 @@ static Base64 = {
 	//   - signRef = random text (the chain's root).
 	//   - Does NOT credit the note — the credit happens on INVESTRECIEVE.
 	// ──────────────────────────────────────────────────────────────────────────
+	// ═══════════════════════════ INVESTMENT ═══════════════════════════
 	static async #txHandleInvest(ctx) {
-		const { note, details, formerBlock } = ctx;
-
-		if (!note.noteType || !note.noteType.includes("CRD")) {
-			return { handled: false, reason: "INVEST:not-credit-note" };
-		}
-		if (!note.budgetID) {
-			this.errorMessage("INVEST requires a note with a budgetID.");
-			return { handled: false, reason: "INVEST:no-budget-id" };
-		}
-
-		// ── Resolve the budget block ──
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(note.budgetID, bid);
-		const budgetPub = await this.getPublicKey(bid);
-		const budgetBlock = await this.getCurrentBudgetBlock(budgetPub);
-		if (!budgetBlock || !budgetBlock.agreement) {
-			this.errorMessage("INVEST: budget block not found.");
-			return { handled: false, reason: "INVEST:no-budget-block" };
+		const { note, details } = ctx;
+		const budgetPub = await this.#budgetPubOf(note);
+		const budgetBlock = budgetPub && await this.getCurrentBudgetBlock(budgetPub);
+		if (!budgetBlock || !budgetBlock.agreement || budgetBlock.agreement.budgetType !== "business") {
+			return this.#txFail("INVEST:not-business", "INVEST needs a business budget on this note.");
 		}
 		const budget = budgetBlock.agreement;
-		if (budget.budgetType !== "business") {
-			this.errorMessage("INVEST: budget must be a business budget.");
-			return { handled: false, reason: "INVEST:not-business" };
+		const now = this.#n(this.currentTime());
+
+		const items = [
+			...await this.getTransBlock(200, { transType: "ADDITEM", budgetID: budget.budgetID }),
+			...await this.getTransBlock(200, { transType: "UPDATEITEM", budgetID: budget.budgetID }),
+		].filter((x) => x && x.agreement && x.agreement.item && !this.isRejectedBlock(x.blockID));
+		const live = items.filter((x) => { const t = this.#n(x.agreement.item.execTime); return !t || t > now; });
+		const productItems = live.filter((x) => x.agreement.item.itemProduct);
+		if (!productItems.length) return this.#txFail("INVEST:no-items", "No unexecuted product items on this budget.");
+
+		let product = null;
+		for (const it of productItems) {
+			const pid = it.agreement.item.itemProduct;
+			product = (await this.getTransBlock(10, { productID: pid })).find((p) =>
+				["CREATEPRODUCT", "UPDATEPRODUCT"].includes(p.transType) &&
+				p.agreement && p.agreement.productConfig && p.agreement.productConfig.budgetID === budget.budgetID);
+			if (product) break;
 		}
+		if (!product) return this.#txFail("INVEST:no-product", "No live product on this budget's items.");
 
-		// ── Find unexecuted items referencing this budget ──
-		const now = parseInt(this.currentTime());
-		const itemAddBlocks = await this.getTransBlock(200, {
-			transType: "ADDITEM",
-			budgetID: budget.budgetID,
-		});
-		const itemUpdBlocks = await this.getTransBlock(200, {
-			transType: "UPDATEITEM",
-			budgetID: budget.budgetID,
-		});
-		const items = [...itemAddBlocks, ...itemUpdBlocks];
-
-		// Filter to items whose agreement.item exists and isn't expired.
-		const liveItems = [];
-		const productItems = [];
-		for (const itemBlock of items) {
-			if (!itemBlock || !itemBlock.agreement || !itemBlock.agreement.item) continue;
-			const item = itemBlock.agreement.item;
-			const execTime = parseInt(item.execTime || 0);
-			if (execTime && execTime <= now) continue;     // already executed
-			if (item.itemProduct) {
-				productItems.push({block: itemBlock, item});
-			}              
-			liveItems.push({ block: itemBlock, item });
+		let approved = null, basis = "";
+		for (const it of live) {
+			if ((await this.getTransBlock(5, { transType: "BUSINESS", referenceID: it.blockID })).length) { approved = it; basis = "business"; break; }
 		}
-		if (!liveItems.length) {
-			this.errorMessage("INVEST: no unexecuted product items on this budget.");
-			return { handled: false, reason: "INVEST:no-live-items" };
+		if (!approved) {
+			const sales = (await this.getTransBlock(100, { productID: product.productID }))
+				.filter((x) => ["BUYPRODUCT", "PRODUCTSUB"].includes(x.transType) && !this.isRejectedBlock(x.blockID));
+			if (sales.length) { approved = productItems[0]; basis = "sales"; }
 		}
+		if (!approved) return this.#txFail("INVEST:no-approval", "INVEST needs a Business Manager's approval or product sales.");
 
-		if (!productItems.length) {
-			this.errorMessage("INVEST: no unexecuted product items on this budget.");
-			return { handled: false, reason: "INVEST:no-product-items" };
-		}
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("INVEST:bad-amount");
 
-		// ── Find at least one live product pointing to the same business ──
-		let liveProduct = null;
-		for (const live of productItems ) {
-			const productID = live.item.itemProduct;
-			const creates = await this.getTransBlock(1, { productID, transType: "CREATEPRODUCT" });
-			const updates = await this.getTransBlock(1, { productID, transType: "UPDATEPRODUCT" });
-			const cands   = [...creates, ...updates];
-			for (const pb of cands) {
-				if (!pb || !pb.agreement || !pb.agreement.productConfig) continue;
-				if (pb.agreement.productConfig.budgetID !== budget.budgetID) continue;
-				liveProduct = pb;
-				break;
-			}
-			if (liveProduct) break;
-		}
-		if (!liveProduct) {
-			this.errorMessage("INVEST: no live product on this budget's items.");
-			return { handled: false, reason: "INVEST:no-live-product" };
-		}
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "INVEST";
+		b.transValue = amount;
+		b.billed = false;
+		b.budgetID = budget.budgetID;
+		b.productID = product.productID;
+		b.referenceID = approved.blockID;
+		b.referenceKey = budget.budgetID;
+		b.investBasis = basis;
 
-		// ── Find at least one item that has a BUSINESS reference ──
-		let approvedItem = null;
-		
-		for (const live of liveItems) {
-			const bizRefs = await this.getTransBlock(5, {
-				transType: "BUSINESS",
-				referenceID: live.block.blockID,
-			});
-			if (bizRefs && bizRefs.length) { 
-				approvedItem = live;
-				break; 
-			}
-		}
-		if (!approvedItem) {
-			//checking for product sales as a backup
-			let totalSales = 0;
-			for (const live of productItems ) {
-				
-				const productID = live.item.itemProduct;
-				const sales = await this.getTransBlock(100, { productID, transType: "BUYPRODUCT" });
-				const subs = await this.getTransBlock(100, { productID, transType: "PRODUCTSUB" });
-				const cands   = [...sales, ...subs];
-				for (const pb of cands) {
-					if (!pb || !pb.agreement || !pb.agreement.productConfig) continue;
-					if (pb.agreement.productConfig.budgetID !== budget.budgetID) continue;
-					//next check if the product sales was approved.
-					const blockRef = pb.blockRef;
-					const approvals = await this.getTransBlock(10, {blockRef});
-					const is_agreed = approvals.filter((db)=>{
-						return db.transType == "AGREEEMENTSIGN";
-					});
-					const is_requested = approvals.filter((db)=>{
-						return db.transType == "AGREEEMENTREQUEST";
-					});
-
-					if(!is_agreed.length && !is_requested.length) continue;
-
-					totalSales += parseFloat(pb.transValue);
-				}
-			}
-
-			//if he had at least 1 approved sale the investment continue
-			if( ! totalSales ){
-				//lastly we check if there are investors seeking the stocks
-				let stocks = await this.getTransBlock(10, {
-					transType: "BUYSTOCK",
-					budgetID: budget.budgetID
-				});
-
-				let totalStocks = stocks.reduce((value, item)=>{
-					return value + parseFloat(item.transValue);
-				}, 0);
-				let twenty = parseFloat(budget.value) * 0.2;
-				if( ! (stocks.length && stock.length > 5 && totalStocks >= twenty )){
-					this.errorMessage("INVEST: no BUSINESS reference on any item.");
-					return { handled: false, reason: "INVEST:no-business-ref" };
-				}
-				
-			}
-			
-		}
-
-		// ── Mint the block key that binds INVEST → INVESTRECIEVE → QUOTESTOCK ──
-		const investKey = await this.generateKey(30, true, true);
-		const iid = await this.generateKey(10);
-		await this.setPrivateKey(investKey, iid);
-		const blockRef = await this.getPublicKey(iid, true);
-
-		// Encrypt the chain agreement for the note's own noteAddress.
-		const chainAgreement = {
-			privateKey      : investKey,
-			budgetID       : budget.budgetID,
-			budgetKey      : budgetBlock.budgetKey || note.budgetKey,
-			itemID         : approvedItem.block.referenceID,
-			productID      : liveProduct.productID,
-			stockID        : liveProduct.agreement.productConfig.stockID,
-			transValue     : details.transValue,
-			transTime      : this.currentTime(),
-			agreeID        : await this.generateKey(15, true),
-			// The businessManager's identity will be filled in by the BUSINESS
-			// reference when INVESTRECIEVE looks it up.
+		const chain = {
+			budgetID  : budget.budgetID,
+			itemID    : approved.referenceID,
+			productID : product.productID,
+			stockID   : product.agreement.productConfig.stockID,
+			transValue: amount,
+			agreeID   : this.#txRandom(16),
 		};
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "INVEST";
-		building.transValue = details.transValue;
-		building.budgetID   = budget.budgetID;
-		building.productID  = liveProduct.productID;
-		building.referenceID  = approvedItem.block.blockID;
-		building.referenceKey = budget.budgetID;
-
-		// Self-encrypt the chain agreement for this note.
-		const nid = await this.generateKey(10);
-		await this.setPublicKey(note.noteAddress, nid);
-		building.recipient = this.encrypt(JSON.stringify(chainAgreement), await this.getPublicKey(nid, true));
-
-		building.blockRef = blockRef;
-		building.signRef  = await this.generateKey(20);   // random text
-		building.agreement = JSON.parse(JSON.stringify(budget));
-
-		return { handled: true, block: building };
+		await this.#txAttachRef(b, chain, note);
+		chain.investKey = chain.privateKey;
+		b.recipient = await this.#sealFor(note.noteAddress, chain);
+		b.agreement = { budgetID: budget.budgetID, name: budget.name, budgetType: budget.budgetType, stockID: budget.stockID };
+		return { handled: true, block: b };
 	}
 	
 	static async #txHandleInvestTx(ctx){
@@ -30511,9 +30549,7 @@ static Base64 = {
 		}
 
 		// Resolve the budget block this sale is against.
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(note.budgetID, bid);
-		const budgetPub = await this.getPublicKey(bid);
+		const budgetPub = await this.#budgetPubOf(note);
 		const budgetBlock = await this.getCurrentBudgetBlock(budgetPub);
 		if (!budgetBlock || !budgetBlock.agreement) {
 			this.errorMessage("SELLSTOCK: budget block not found for " + budgetPub);
@@ -30551,6 +30587,8 @@ static Base64 = {
 		building.blockRef = await this.getPublicKey(pid, true);
 		building.signRef  = await this.generateKey(20);
 
+		building.sellerAddress = note.noteAddress;
+
 		return { handled: true, block: building };
 	}
 	
@@ -30575,9 +30613,7 @@ static Base64 = {
 			return { handled: false, reason: "SELLBOND:wrong-note-type" };
 		}
 
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(note.budgetID, bid);
-		const budgetPub = await this.getPublicKey(bid);
+		const budgetPub = await this.#budgetPubOf(note);
 		const budgetBlock = await this.getCurrentBudgetBlock(budgetPub);
 		if (!budgetBlock || !budgetBlock.agreement) {
 			this.errorMessage("SELLBOND: budget block not found for " + budgetPub);
@@ -30609,6 +30645,8 @@ static Base64 = {
 		await this.setPrivateKey(privKey, pid);
 		building.blockRef = await this.getPublicKey(pid, true);
 		building.signRef  = await this.generateKey(20);
+
+		building.sellerAddress = note.noteAddress;
 
 		return { handled: true, block: building };
 	}
@@ -30849,618 +30887,47 @@ static Base64 = {
 				
 	}
 	
-	static async #txHandleRecieve(ctx){
-		const { note, newBlock, response, details } = ctx;
-		//this is the condition required to recieve a transaction in the Scriptbank block chain
-		if( response && ( this.#transRecieve.includes( details.transType ) || details.transType == "MERGE" ) && ( this.#transSend.includes( response.transType ) || response.transType == "SPLIT" ) ){
-			const isQualified = await this.#txCheckRecieve(ctx);
-			
-			if( ! isQualified ) return false;
-			
-			//console.log("running recieve transaction");
-				
-				//console.log("trans type: " + response.transType);
-				//await this.createAlert("check this " + response.blockID);
-							
-				
-				/* //a recieved transaction is not connected to a product details
-				if( newBlock.productID ){
-					delete newBlock.productID;
-				}
-				
-				//a recieved transaction is not connected to a budget details
-				if( newBlock.budgetID ){
-					delete newBlock.budgetID;
-				} */
-				
-				//the recipient must be the same as the response.
-				if( ! details.recipient || details.recipient != response.recipient )
-					details.recipient 		= response.recipient;
-				
-				//the first private key to use when recieving a transaction is the note secret.
-				/* if( noteSecret == note.noteSecret && !isNew && ! this.#isExchangeMarketMining ){
-					//await this.createAlert("isNew");
-					var string 	=	 transKey;
-					note.noteSecret = this.decrypt( noteSecret, await this.hashed( string ) );
-				} */
-				//console.log( "secret: " + note.noteSecret );
-				//await this.createAlert( "check secret");
-				//first we use the note secret key to attempt to decrypt the AGREEMENT
-				//on the block.
-				var id 				= await this.generateKey(10);
-				await this.setPrivateKey( note.noteSecret, id );				
-				let agreement = await this.#decrypt( details.recipient, id );
-				//console.log( "decrypted agreement: ", agreement );
-				
-				ctx.agreement = agreement;
-				
-				if( ( details.transType == "VIEWADVERT" || details.transType == "PUBLISHADVERT" || details.transType == "CLICKADVERT" ) && response.transType == "ADVERT" && response.agreement && response.agreement.advertID ){
-					ctx = await this.#txHandleAdverts(ctx);
-					
-					if( ! ctx ) return false;
-					
-				}
-				
-				//if it was an INVEST RECIEVE transaction, the budget key makes more 
-				//sense.
-				if( details.transType == "INVESTRECIEVE" ){
-					
-					ctx = await this.#txHandleInvestRecieve(ctx);
-					
-					if( ! ctx ) return false;
-				}
-				
-				if( ctx && ctx.agreement ){
-					agreement = this.isJsonable( ctx.agreement ) ? ctx.agreement : JSON.stringify( ctx.agreement );
-				}
-				
-				/* //console.log("agreement: " + agreement );
-				await this.createAlert( "check agreement" ); */
-				
-				if( ! this.isJsonable( agreement ) ){
-					//await this.createAlert("Not jsonable" );
-					//sometimes a transaction may be ignited by the network through 
-					//the client's block key, we try to handle that here.
-					var id 					= await this.generateKey(10);
-					await this.setPrivateKey( note.blockKey, id );
-					agreement 	= this.decrypt( details.recipient, this.getPublicKey(id, true) );
-					
-					if( this.isJsonable( agreement ) && note.blockID != response.repBlockID ){
-						this.errorMessage("Recieve Transaction Aborted Because Sender Didn't Specify Your Note's Block as The Recipient Block");
-						return false;
-					}
-
-					
-					if( ! this.isJsonable( agreement ) && note.unfulfilled && note.unfulfilled[ response.repBlockID ] ){
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( note.unfulfilled[ response.repBlockID ], id );
-						agreement 	= this.decrypt( details.recipient, this.getPublicKey(id,true) );
-						
-						if( this.isJsonable( agreement ) ){
-							delete note.unfulfilled[ response.repBlockID ];
-						} 
-					}
-
-					if( ! this.isJsonable(agreement ) && typeof this.#note.noteProducts == "object" && this.#note.noteProducts.length ){
-						for(const productKey in this.#note.noteProducts){
-							var id = await this.generateKey(10);
-							this.setPrivateKey(productKey, id);
-							agreement = await this.#decrypt(details.recipient, id);
-
-							if( this.isJsonable(agreement)){
-								//share the profit here
-								break;
-							}
-						}
-					}
-						
-					//return false;			
-				}
-				
-				this.#txUseRecieveKey(ctx);
-				this.#txUseKey(ctx);
-				
-				agreement = ctx.agreement;
-				
-				//configure the blockID in the details too.
-				if( ! details.blockID || response.blockID != details.blockID )
-					details.blockID 		= response.blockID;
-				
-				if( ! details.blockID )
-					return false;
-				
-				if( ! details.noteType || response.noteType != details.noteType )
-					details.noteType 		= response.noteType;
-				
-				
-				
-				let noteType 			= response.noteType || details.noteType;
-				
-				if( response.transType == "AGREEMENTSIGN" && response.agreement ){
-					let blockKey 		= note.unfulfilled[ response.agreement.agreeID ];
-					
-					if( ! blockKey ){
-						return false;
-					}
-					var id 				= await this.generateKey(10);
-					await this.setPrivateKey( blockKey, id );
-					agreement 			= this.decrypt( response.recipient, await this.getPublicKey( id,true ) );
-				}
-				let privateKey = false;
-				if( this.isJsonable( agreement ) && noteType == note.noteType ){
-					//await this.createAlert("Transaction Recieved");					
-					
-					//trying to extract private key from the agreement handler.
-					this.#storeConnectedBlock(response);
-					agreement 	= JSON.parse( agreement );
-					privateKey  = agreement.privateKey;
-					var id 				= await this.generateKey(10);
-					await this.setPrivateKey( privateKey, id );
-					let pubKey = await this.getPublicKey(id, true);
-					
-										
-					if( pubKey != response.blockRef && response.nextBlockID != "AUTOEXECUTE"){
-						this.errorMessage("This block is invalid!!! the reference key is not equal with key supplied! Your Recieved Block Reference: " + response.blockRef + ". Recieved Transaction Now Aborting!!!");
-						return false;
-					}
-					else if( response.nextBlockID == "AUTOEXECUTE" && details.agreement ){
-						privateKey 	= details.agreement.privateKey;
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( privateKey, id );
-						this.pubKey 		= await this.getPublicKey(id,true);
-						
-						if( newBlock.agreements[ agreement.agreeID ] ){
-							delete newBlock.agreements[agreement.agreeID];
-						}
-						//block with the autoKey handler would be noted in the network to be an auto generated transaction.
-						 this.signTxt 		= response.signRef;
-						newBlock.autoKey	= await this.getPublicKey(id);
-						newBlock.blockRef	= response.blockRef;
-					}
-					delete agreement.privateKey;
-					//storing the agreement this way on the block makes it executable
-					//by any node in the network.
-					//the recipient note will not be able to recieve the block transaction
-					//more than once because the transaction will be referenced to the 
-					//current block, re recieving the funds means having two or more 
-					//blocks in the network having the same reference key, that will be
-					//invalid, so scriptbill default behaviour is to do away with the 
-					//first private key of the agreement to prevent the note from
-					//re recieving agreements again.
-					//we won't add the agreement back to the new block is it is autogenerated, except the agreement is
-					//period.
-					if( response.nextBlockID != "AUTOEXECUTE" || agreement.isPeriodic )
-						newBlock.agreements[agreement.agreeID] = newBlock.blockID;
-					
-					ctx.agreement 		= agreement;
-					
-					ctx = await this.#createTxBlockSpace(ctx);
-					
-					newBlock.agreement 	= agreement;
-					
-					//lastly, before we recieve the transaction block, we have to test if the recipient is ready to recive
-					//the transaction based on the connected agreement.
-					if( this.#transRecieve.includes( details.transType ) && response.nextBlockID != "AUTOEXECUTE" && ( response.transType != "CONFIRM" || response.transType != "AGREEMENTSIGN" || response.transType != "CANCELLED" || response.transType != "DEPOSIT" )
-						&& ! this.#isExchangeMarketMining ) {
-						//console.log("transtype: " + response.transType );
-						let conf = true;
-
-						if( ! response.productID ){
-						conf = await this.createConfirm('You are about recieving ' + details.transValue + ' and the details on the agreement: agreement value = ' + agreement.value + ';' + ( agreement.ExecTime ? ' the agreement will end in: ' + this.timeToString( agreement.ExecTime, true ) + '; You\'ll be given a grace of: ' + this.timeToString( parseInt( response.transTime ) - parseInt( agreement.ExecTime ) ) : '' ) + '; The Payment is ' + ( agreement.isPeriodic ? 'going to be periodic and the periodic times will be ' + agreement.times + ' with an interest rate of ' + parseFloat( agreement.interestRate ) * 100 + '% which will be calculated as a ' + agreement.interestType + ' interest and would be calculated every ' + agreement.interestSpread : 'not going to be periodic' ) +  '. Do you which to continue recieving Scriptbill transaction or click cancel to cancel the transaction? ' );
-						}
-						//console.log("continuing " + conf );
-							
-						if( ! conf ){ 
-							this.errorMessage( response.blockID + " Recieved Transaction Now Being Cancelled!!!");
-							//create a transaction block to cancel the transa
-							details.transType 	= "CANCELLED";
-							transType 			= "CANCELLED";
-							details.recipient 	= agreement.agreeKey;
-							details.transValue = response.transValue;
-							details.noteValue 	= note.noteValue;
-							details.noteType	= note.noteType;
-							details.agreement 	= agreement;
-							//adding the block reference to be sure.
-							details.agreement.privateKey = privateKey;
-							details.blockRef 	= response.blockRef;
-							return await this.generateScriptbillTransactionBlock(details, note, response );
-						} 
-
-						else if( noteType != note.noteType){
-							const exchangeConfig = {};
-							exchangeConfig.sellCredit = response.noteType;
-							exchangeConfig.buyCredit = note.noteType;
-							return this.exchangeCredits(response, exchangeConfig);
-						}
-					
-					} else if( response.transType == "AGREEMENTSIGN" && response.agreement ){
-						newBlock.transType = "AGREEMENTUPDATE";
-						newBlock.transValue = 0;
-						delete newBlock.agreements[ response.agreement.agreeID ];
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( privateKey, id );
-						newBlock.signRef 	= await this.Sign(privateKey, response.signRef);
-						newBlock.blockRef 	= await this.getPublicKey(id, true);
-					} 
-					else if( response.transType == "CANCELLED" ){
-						newBlock.transType 	= "SEND";
-						newBlock.transValue 	= response.transValue;
-						//we deduct the value from the note without checking the note value.
-						note.noteValue 		= parseFloat( note.noteValue ) - parseFloat( response.transValue );
-						newBlock.recipient 	 = this.encrypt( JSON.stringify( agreement ), response.blockKey );
-						
-						delete newBlock.agreements[ agreement.agreeID ];
-					}
-					else if( response.transType == "CONFIRM" ){
-						return response;
-					}
-					
-					
-					
-				}
-				//now if the noteType that would recieve this transaction is not the same note type as 
-				else if(  this.isJsonable( agreement ) && noteType != note.noteType && ! this.#isExchangeMarketMining ){
-					
-					
-					let conf = await this.createConfirm('You are about recieving ' + details.transValue + ' with a Credit Type of: ' + details.noteType + '. To Recieve Scriptbill Credit you need to create a new Scriptbill Note of Scriptbill type. Do you Wish to Continue?' );
-						
-					if( ! conf && this.alertDetails ) {
-						let noteAdd = await this.createPrompt('Please enter the note Address to recieve Scriptbill credit. Cancel if you don\'t want to recieve Scriptbill credit or you want to exchange Scriptbill credit directly!!!',"");
-						
-						if( noteAdd  ){
-							details.recipient = noteAdd;
-							note.noteValue 	+= parseFloat( details.transValue );
-							let type 				= note.noteType;
-							note.noteType 	= noteType;
-							details.transType 	= "SEND";
-							transType 			= "SEND";
-							details.agreement 	= JSON.parse( agreement );
-							return await this.generateScriptbillTransactionBlock(details, note ).then( async dBlock =>{
-								note.noteType 	= type;
-								if( this.returnNote )
-									this.returnNote 	= JSON.parse( JSON.stringify( note ) );
-								
-								await this.saveNote( note );
-								
-								return dBlock;
-							});
-							
-						}
-						else {
-							if( ! response )
-								response = details;
-
-							const exchangeConfig = {};
-							exchangeConfig.sellCredit = response.noteType;
-							exchangeConfig.buyCredit = note.noteType;
-							
-							this.exchangeCredits(response, exchangeConfig);
-						}
-					
-					} else {
-						//save the current note ro preserve the note's information
-						//then create a new note th
-						
-						if( this.returnNote )
-							this.returnNote 		= JSON.parse( JSON.stringify( note ));
-						
-						await this.saveNote( note );
-						await this.download_note(note.noteAddress, false);
-						agreement 							= JSON.parse( agreement );
-						this.defaultBlock 					= JSON.parse( JSON.stringify( details ) );
-						this.defaultBlock.agreement 		= agreement;
-						this.defaultScriptbill.noteType 	= details.noteType;
-						this.defaultScriptbill.noteServer 	= details.noteServer;
-						this.defaultScriptbill.walletID		= note.walletID;
-						return await this.createNewScriptbillWallet().then(async block =>{
-							if(block && block.transType == "CREATE" && this.#note){	
-								details.recipient = this.#note.noteAddress;							
-								this.download_note(this.#note.noteAddress);		
-								this.#note 		= note;							
-								note.noteValue 	+= parseFloat( details.transValue );
-								note.noteType 	= noteType;
-								details.transType 	= "SEND";
-								transType 			= "SEND";
-								details.agreement 	= agreement;
-								return await this.generateScriptbillTransactionBlock(details, note ).then( async dBlock =>{
-																	
-									return dBlock;
-								});
-								
-							}
-						});
-					}
-				}
-				//else if the agreement was not properly decrypted, we check other possible private keys in the note.
-				else if( typeof agreement != "object" || ! this.isJsonable( agreement ) ) {
-					//await this.createAlert("Not Decrypted");
-					//before returning, we test other private keys that exists on Scriptbill note that can be used to send data to Scriptbill note.
-					//first test the note products, incase the note is selling a product.
-					let products = note.noteProducts;
-					if( typeof products == 'object' ){	
-						let x;
-						for( x = 0; x < products.length; x++ ){
-							privKey = products[x];
-							var id 				= await this.generateKey(10);
-							await this.setPrivateKey( privKey, id );
-							agreement = await this.#decrypt( details.recipient, id );
-							if( this.isJsonable( agreement ) ){
-								if( noteType != note.noteType ){
-									const exchangeConfig = {};
-									exchangeConfig.sellCredit = response.noteType;
-									exchangeConfig.buyCredit = note.noteType;
-									await this.exchangeCredits(response, exchangeConfig);
-									break;
-								}
-								agreement 	= JSON.parse( agreement );
-								privateKey = agreement.privateKey;
-								delete agreement.privateKey;
-								newBlock.agreement 					= JSON.parse( JSON.stringify( agreement ));
-								newBlock.agreements[ agreement.agreeID ] = newBlock.blockID;
-								this.#storeConnectedBlock(response);
-								break;
-							}
-						}					
-					}
-					//next we need to check the agreements the note has made whether it'this.s the transaction block offered in the details.
-					if( typeof note.agreements == 'object' ){
-						let x;
-						for( x = 0; x < note.agreements.length; x++ ){
-							privKey = note.agreements[x];
-							var id 				= await this.generateKey(10);
-							await this.setPrivateKey( privKey.key.split('----')[0], id );
-							agreement = await this.#decrypt( details.recipient, id );
-							if( this.isJsonable( agreement ) ){
-								if( noteType != note.noteType ){
-									const exchangeConfig = {};
-									exchangeConfig.sellCredit = response.noteType;
-									exchangeConfig.buyCredit = note.noteType;
-									await this.exchangeCredits(response, exchangeConfig);
-									break;
-								}
-								agreement = JSON.parse( agreement );
-								privateKey = agreement.privateKey;
-								delete agreement.privateKey;
-								delete note.agreement[x];
-								this.#storeConnectedBlock(response);
-								break;
-							}
-						}
-					}
-					
-					//the profit keys are added to the note whenever the note makes a payment for a product
-					//the profit keys will remain on the note as long as the block carrying the public key has 
-					//not expired
-					if( details.transType == 'PROFITRECIEVE' && response.transType == "PROFITSHARING" && note.profitKeys && typeof note.profitKeys == 'object' && note.profitKeys.length > 0 ){
-						this.signKey 		= false;
-						for( x = 0; x < note.profitKeys.length; x++ ){
-							privKey = note.profitKeys[x];
-							var id 				= await this.generateKey(10);
-							await this.setPrivateKey( privKey, id );
-							agreement = await this.#decrypt( details.recipient, id );
-							if( this.isJsonable( agreement ) ){
-								this.#storeConnectedBlock(response);
-								agreement = JSON.parse( agreement );
-								privateKey = agreement.privateKey;
-								delete agreement.privateKey;
-								break;
-							}
-						}
-						if( noteType != note.noteType && agreement && agreement.agreeID ){
-							this.errorMessage("Profit Credit Sent Didn't Match With Your Note's, Exchanging Credit Instead!");
-							const exchangeConfig = {};
-							exchangeConfig.sellCredit = response.noteType;
-							exchangeConfig.buyCredit = note.noteType;
-							return await this.exchangeCredits(response, exchangeConfig);		
-						}	
-						
-					}			
-					
-				}
-				
-				if( note.referee ){
-					let result = {};
-					let accd 	= await this.getAccountData();
-					result.loanValue = accd.loanValue;
-					result.privateKey = privateKey;
-					newBlock.referer 	= this.encrypt( JSON.stringify( result ), note.referee );	
-				}
-				//console.log("continue recieving 2");
-				
-				//we can stop recieveing if the agreement was not propely decrypted.
-				if( typeof agreement != "object" || ! privateKey ){
-					newBlock = undefined;
-					return false;
-				}
-				//console.log("continue recieving 3");
-				//this point we are confidence the note is actually recieving the transaction block
-				//once the agreement is successfully decrypted, the note can now recieve the block convienently.
-				note.recievedBlockID = response.blockID;
-				note.recievedTime	  = response.transTime;
-					
-				newBlock.recievedIDs.push( response.blockID.slice(0, 5) );
-					
-				//the recieved id store can't take more than 10 kilobytes of data
-				if( newBlock.recievedIDs.length > 2000 ) {
-					newBlock.recievedIDs.splice( (newBlock.recievedIDs.length - 1), ( newBlock.recievedIDs.length - 2000 ) );
-				}
-				var id 				= await this.generateKey(10);
-				await this.setPrivateKey( privateKey, id );
-				
-				if( response.nextBlockID != "AUTOEXECUTE" ){
-					newBlock.blockRef 		 = await this.getPublicKey(id,true);
-					newBlock.signRef 		 = await this.Sign( privateKey, response.signRef);
-				}
-				
-				else { 
-					newBlock.blockRef 	= response.blockRef;
-					newBlock.autoKey	= await this.getPublicKey(id, true);
-				}
-				
-				if( details.productID || response.productID ){
-					details.origValue  = details.transValue;
-					
-					if( details.transType != "PROFITRECIEVE" ){
-						this.#shareValue 		= ( parseFloat( details.transValue ) * parseFloat( agreement.sharingRate ) );
-						newBlock.transValue = details.transValue;
-						
-						this.titheValue 		= this.#shareValue / 2;
-						this.#shareValue 		= this.#shareValue / 2;
-					} else if( response && response.transType == "PROFITSHARING" ) {
-						this.#shareValue 		= parseFloat( response.transValue ) / 2;
-						
-						if( this.#shareValue < 1 || ! response.nextRecipient ){
-							this.#shareValue 	= false;
-							details.transValue 	= response.transValue;
-						} else {
-							details.transValue 		= this.#shareValue;
-							if( response.nextRecipient ){
-								this.#productBlock 		= await this.getTransBlock(1, {productBlockID: response.nextRecipient});
-								
-								if( this.#productBlock.length && this.#productBlock[0].blockID ){
-									this.#productBlock 			= JSON.parse( JSON.stringify( this.#productBlock[0] ));
-									
-									if( response.agreement && response.agreement.payPeriod ){
-										let exTime 					= this.calculateTime( response.agreement.payPeriod );
-										
-										if( isNaN( exTime ))
-											exTime 					= this.calculateTime( "2 weeks" );
-										
-										let curTime 				= this.currentTime();
-										
-										if( ( parseFloat( response.transTime ) + parseInt( exTime ) < curTime ) ){
-											//this shows the block has expired and not recieving profits again from this business.
-											this.#productBlock 		= false;
-										}
-									}
-								} else {
-									this.#productBlock 			= false;						
-								}
-								
-								if( ! this.#productBlock ){
-									details.transValue 		= response.transValue;
-									this.#shareValue 		= false;
-								}
-							}
-						
-														
-						}
-						newBlock.transValue 	= details.transValue;
-					}
-				}
-				
-				//console.log("continue recieving 5");
-				newBlock.referenceID 	= response.blockID;
-				newBlock.referenceKey 	= agreement.agreeID;
-				details.note 			= response.transNote;
-				
-				if( details.transType != 'STOCKRECIEVE' || details.transType != 'BONDRECIEVE' ){
-					//console.log("continue recieving adding value to note");
-					note.noteValue 		= parseFloat( note.noteValue ) + parseFloat( details.transValue );
-					newBlock.transType 	= details.transType;
-						
-					/* if( newBlock.agreements && Object.keys( newBlock.agreements ).length > 0 ) {
-						//transaction closed.
-						delete newBlock.agreement[ agreement.agreeID ];
-					} */
-						
-					 
-					if( response.transType == "DEPOSIT" )
-						newBlock.transType = "CONFIRM";
-						
-					//signing the agreement.
-					/*  this.signTxt 			= newBlock.blockID;
-					agreement.recieverSign	= await this.Sign();
-					agreement.recieverID	=  this.signTxt;
-					agreement.recieverKey	= await this.getPublicKey(true); */
-						
-					if( ! newBlock.agreements ||  typeof newBlock.agreements != "object" )
-					newBlock.agreements = {};
-						
-					//configuring the new block
-					newBlock.agreement 						= JSON.parse( JSON.stringify( agreement ));
-					newBlock.agreements[agreement.agreeID] = newBlock.blockID;
-					newBlock.transValue 	= details.transValue;
-					newBlock.noteType 		= note.noteType;
-					/* newBlock.recipient 	= this.#encrypt( JSON.stringify( agreement ), id );/*CHECKOUT**/				
-					
-				}
-				else {
-					//configuring the default stock note for the User.
-					this.defaultScriptbill.walletID		= note.walletID;
-					this.defaultScriptbill.stockKey 	= agreement.transKey;
-					this.defaultScriptbill.noteValue	= agreement.stock;
-					this.defaultScriptbill.transValue	= agreement.pay;
-					this.defaultScriptbill.noteType 	= agreement.stockID;
-					this.defaultScriptbill.motherKey 	= note.noteAddress;
-					let dnote 							= note;
-					
-					if( details.budgetProducts && details.budgetProducts.length > 0 )					
-						this.defaultScriptbill.stockProducts = details.budgetProducts;
-					
-					return await this.createNewScriptbillWallet().then( dBlock => {
-						return this.setCurrentNote( note ).then(set => dBlock );
-					});
-										
-				}						
-				
-			}
-
-			else if(details.transType == "EXCHANGE"){
-				if(response.noteType == note.noteType){
-					//this means the note is sending the credit so we get the credit from the note
-					note.noteValue		-= parseFloat(details.transValue);
-				} else {
-					note.noteValue		+= parseFloat(details.transValue);
-				}
-
-				newBlock.transValue  =details.transValue;
-				newBlock.transType 		= "EXCHANGE";
-
-				newBlock.agreement 	= await this.createAgreement("", newBlock, true );//the withdrawer must have set his agreement on this handler. 
-					
-				if( ( ! note.agreements || typeof note.agreements != "object" ) && ! this.#isExchangeDeposit )
-					note.agreements = [];
-				
-				//we will save the key according to the depositors request
-				//this will help Scriptbank attend to depositors according 
-				//to their request. If the transaction is an auto confirmed
-				//transaction, the note will run the agreement sign transaction
-				//automatically.
-									
-				note.agreements.push( {agreeID: newBlock.agreement.agreeID, key: newBlock.agreement.privateKey, signKey: newBlock.agreement.senderSignKey });
-				
-				if( newBlock.isExchangeMarketMining ){
-					newBlock.exchangeNote.agreement = newBlock.agreement.privateKey;
-				}
-				
-				delete newBlock.agreement.privateKey;
-				delete newBlock.agreement.senderSignKey;
-
-				if(! response || response.transType != "EXCHANGE" || ! response.agreement || ! response.agreement.privateKey ){
-					newBlock.agreement.value 		= parseFloat( details.transValue );
-					newBlock.agreement.privateKey 	= await this.generateKey(30, true, true );
-					var id 							= await this.generateKey(10);
-					await this.setPrivateKey( newBlock.agreement.privateKey, id );			
-					
-					newBlock.blockRef 			= await this.getPublicKey(id,true);
-					newBlock.signRef 			= await this.generateKey(20);
-				} else {
-					newBlock.agreement.value 		= parseFloat( details.transValue );
-					newBlock.agreement.privateKey 	= response.agreement.privateKey
-					var id 							= await this.generateKey(10);
-					await this.setPrivateKey( newBlock.agreement.privateKey, id );			
-					
-					newBlock.blockRef 			= await this.getPublicKey(id,true);
-					newBlock.signRef 			= await this.generateKey(20);
-				}
-
-				newBlock.buyCredit = details.buyMarket.noteType;
-				newBlock.buyExchangeNote = JSON.parse(JSON.stringify(details.buyMarket));
-				newBlock.exchangeNote 	= JSON.parse(JSON.stringify(details.sellMarket));
-				newBlock.exchangeNote.noteValue -= parseFloat(details.transValue);
-				newBlock.buyExchangeNote.noteValue += parseFloat(details.transValue);
+	static async #txHandleRecieve(ctx) {
+		const { note, response } = ctx;
+		if (this.isRejectedBlock(response.blockID)) return this.#txFail("RECIEVE:rejected", "That transfer was rejected by the network.");
+		if (response.transType === "EXCHANGE" && response.exchangeSide !== "buy") return this.#txFail("RECIEVE:not-payout");
+		if (response.noteType !== note.noteType) {
+			return this.#txFail("RECIEVE:wrong-credit",
+				`This transfer is in ${response.noteType}. Receive it with a ${response.noteType} note, or exchange it.`);
 		}
+
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) {
+			return this.#txFail("RECIEVE:not-addressed", "This transfer is not addressed to this note.");
+		}
+		const agreement = opened.obj;
+
+		const prior = (await this.getTransBlock(10, { referenceID: response.blockID }))
+			.filter((x) => ["RECIEVE", "CANCELLED"].includes(x.transType) && !this.isRejectedBlock(x.blockID));
+		if (prior.length) return this.#txFail("RECIEVE:already", "This transfer was already received or declined.");
+
+		if (this.alertDetails && !response.productID) {
+			const msg = `You are receiving ${this.#escapeHTML(response.transValue)} ${this.#escapeHTML(response.noteType)}.` +
+				(agreement.isPeriodic ? ` It is a periodic agreement of ${this.#escapeHTML(agreement.times)} payments.` : "") +
+				" Accept it?";
+			if (!(await this.createConfirm(msg))) {
+				return this.#txFail("RECIEVE:declined", "Transfer not received. Send a CANCELLED block to tell the sender.");
+			}
+		}
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "RECIEVE";
+		b.transValue = this.#n(response.transValue);
+		await this.#txPairWith(b, response, agreement.privateKey);
+
+		const pub = this.#txClone(agreement);
+		delete pub.privateKey;
+		b.agreement = pub;
+		if (pub.agreeID) b.__selfAgreement = pub.agreeID;
+		b.recievedIDs = [...(Array.isArray(b.recievedIDs) ? b.recievedIDs : []), response.blockID.slice(0, 5)].slice(-2000);
+		note.recievedBlockID = response.blockID;
+		note.recievedTime = response.transTime;
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -31481,170 +30948,53 @@ static Base64 = {
 	//           details.transValue.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleUpdateLoan(ctx) {
-		const { note, details, currentNote, formerBlock } = ctx;
+		const { note, details } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("LOAN:bad-amount", "Enter an amount greater than zero.");
 
-		if (!note || !note.noteType || !await this.testNoteType("CRD", note)) {
-			this.errorMessage("LOAN requires a credit note (CRD).");
-			return { handled: false, reason: "LOAN:not-credit-note" };
+		const ex = await this.getCurrentExchangeNote(note.noteType);
+		if (!ex || !ex.exchangeID) return this.#txFail("LOAN:no-market", "No exchange market for this credit.");
+		const eligible = this.#n(await this.calculateLoanEligibility());
+		if (eligible < amount && this.#n(ex.exchangeValue) < amount) {
+			return this.#txFail("LOAN:ineligible", `The ${note.noteType} market can't lend that amount right now.`);
 		}
 
-		if (!details.transValue || parseFloat(details.transValue) <= 0) {
-			this.errorMessage("LOAN requires a positive transValue.");
-			return { handled: false, reason: "LOAN:bad-value" };
-		}
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "LOAN";
+		b.transValue = amount;
 
-		// ── Step 1: note.noteValue += details.transValue ──
-		note.noteValue = parseFloat(note.noteValue) + parseFloat(details.transValue);
-
-		// ── Step 2: attach the current exchange note ──
-		const exNote = await this.getCurrentExchangeNote(note.noteType);
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "LOAN";
-		building.transValue = details.transValue;
-
-		if (exNote && exNote.exchangeID && exNote.noteType === note.noteType) {
-			building.exchangeNote = JSON.parse(JSON.stringify(exNote));
-		}
-
-		if (!building.exchangeNote || !building.exchangeNote.exchangeID) {
-			this.errorMessage("No exchange note attached to LOAN.");
-			return { handled: false, reason: "LOAN:no-exchange-note" };
-		}
-
-		// ── Step 3: eligibility check ──
-		const demandValue   = parseFloat(building.exchangeNote.demandValue  || 0);
-		const exchangeValue = parseFloat(building.exchangeNote.exchangeValue || 0);
-		const enoteValue    = parseFloat(building.exchangeNote.noteValue     || 0);
-		const totalMinable  = await this.calculateLoanEligibility();
-
-		if (
-			totalMinable < parseFloat(details.transValue) &&
-			exchangeValue < parseFloat(details.transValue)
-		) {
-			this.errorMessage(
-				"The exchange market for this credit " + note.noteType +
-				" is not able to give out loans at the moment. " +
-				"Create more deposits to enable mining."
-			);
-			return { handled: false, reason: "LOAN:ineligible" };
-		}
-
-		// ── Step 4: create the LOAN agreement ──
-		// Legacy:
-		//   newBlock.agreement = details.agreement
-		//     || await this.createAgreement("", newBlock, true)
-		//   newBlock.agreement.value        = details.transValue
-		//   newBlock.agreement.recieverID   = newBlock.blockID
-		//   newBlock.agreement.recieverSign = Sign(privKey, newBlock.blockID)
-		//   newBlock.agreement.recieverKey  = getPublicKey(id, true)
-		//   newBlock.agreement.agreeType    = "LOAN"
-		//   newBlock.agreement.payTime      = calculateTime(payPeriod)
-		//
-		let agreement;
-		if (details.agreement && details.agreement.agreeID) {
-			agreement = JSON.parse(JSON.stringify(details.agreement));
-		} else {
-			agreement = await this.createAgreement("", building, true);
-		}
-
-		// Preserve legacy's agreement-value overwrite.
-		agreement.value = parseFloat(details.transValue);
-
-		// Receiver key/sign — the note's blockKey signs this.
-		// Legacy uses a fresh key `privKey`, but the note.blockKey is what
-		// ends up signing the receiving side elsewhere; mirror that:
-		//  * recieverSign = Sign(privKey, newBlock.blockID)
-		//  * recieverKey  = getPublicKey(id, true)   where id -> privKey
-		const privKey = await this.generateKey(40, true, true);
-		const id = await this.generateKey(10);
-		await this.setPrivateKey(privKey, id);
-		agreement.recieverSign = await this.Sign(privKey, building.blockID || "");
-		agreement.recieverID   = building.blockID || "";
-		agreement.recieverKey  = await this.getPublicKey(id, true);
-		agreement.agreeType    = "LOAN";
-
-		// payTime/payPeriod defaults — legacy uses 1 day if the agreement
-		// doesn't already provide a valid one.
-		let payTime = this.calculateTime(agreement.payPeriod || "");
-		if (!payTime || payTime < 86400000) {
+		const agreement = this.#storeAgreementKey(note,
+			details.agreement && details.agreement.agreeID ? this.#txClone(details.agreement) : await this.createAgreement("", b, true));
+		agreement.value = amount;
+		agreement.agreeType = "LOAN";
+		let period = parseInt(this.calculateTime(agreement.payPeriod || ""));
+		if (!period || period < 86400000) {
 			agreement.payPeriod = "1 Days";
-			payTime            = this.calculateTime(agreement.payPeriod);
-			agreement.times    = 365;
+			period = parseInt(this.calculateTime("1 Days"));
+			agreement.times = agreement.times || 365;
 		}
-		agreement.payTime = payTime;
+		agreement.payTime = parseInt(this.currentTime()) + period;
 
-		// Save the LOAN agreement private key on the note so payInterest
-		// can find it later.
-		if (!note.agreements || typeof note.agreements !== "object") {
-			note.agreements = [];
-		}
-		note.agreements.push({
-			agreeID: agreement.agreeID,
-			key:     agreement.privateKey,
-			signKey: privKey,
-		});
-		building__privateKey	= agreement.privateKey;
-		delete agreement.privateKey;
-		// Also need recieverSignKey so #txFinalize can sign recieverSign against
-		// the blockID. Set via __postSign, which signs with privKey.
-		building.__postSign = {
-			field: "agreement.recieverSign",
-			key: privKey,
-			text: "__blockID",
-		};
-		// legacy's receiverID is the blockID
-		building.__fixAgreementRecieverID = { agreeID: agreement.agreeID };
-		building.agreement = agreement;
-		building.agreements[agreement.agreeID] = building.blockID || "";
+		const recvKey = await this.generateKey(30, true, true);
+		agreement.recieverKey = await this.#publicKeyOf(recvKey);
+		const held = this.#agreementKeyFor(note, agreement.agreeID);
+		if (held) held.signKey = recvKey;
 
-		// ── Step 5: update this.account.loanValue ──
-		this.account = await this.getAccountData() || {};
-		if (!this.account.loanValue) this.account.loanValue = 0;
+		b.__fixAgreementRecieverID = { agreeID: agreement.agreeID };
+		b.__postSign = { field: "agreement.recieverSign", key: recvKey, text: "__blockID" };
+		b.agreement = agreement;
+		b.__selfAgreement = agreement.agreeID;
 
-		if (
-			(this.account.loanID && this.account.loanID != "v/ylMo3bvINarUq89+AZBg==") ||
-			(note.accountData && note.accountData.loanID)
-		) {
-			this.blockID = this.account.loanID || note.accountData.loanID;
-			const loanBlock = await this.getTransBlock();
-			const lb = loanBlock[0];
-			if (lb && lb.loanValue) {
-				this.account.loanValue = lb.loanValue;
-			} else {
-				this.errorMessage("Fraudulent Loan Account Detected");
-				return { handled: false, reason: "LOAN:fraudulent-account" };
-			}
-		}
+		const exNote = this.#txClone(ex);
+		if (this.#n(exNote.exchangeValue) >= amount) exNote.exchangeValue = this.#n(exNote.exchangeValue) - amount;
+		else exNote.demandValue = this.#n(exNote.demandValue) + amount;
+		exNote.loanValue = this.#n(exNote.loanValue) + amount;
+		b.exchangeNote = exNote;
 
-		this.account.loanValue = parseFloat(this.account.loanValue) + parseFloat(details.transValue);
-		this.account.loanID    = building.blockID || "";
-		building.loanValue     = this.account.loanValue;
-
-		if (!note.accountData) note.accountData = {};
-		note.accountData.loanID    = this.account.loanID;
-		note.accountData.loanValue = building.loanValue;
-
-		const trivKey = await this.hashed(note.walletID);
-		localStorage[trivKey] = JSON.stringify(this.account);
-
-		if (!note.loanValue) note.loanValue = 0;
-		note.loanValue = parseFloat(note.loanValue) + parseFloat(details.transValue);
-
-		// ── Step 6: exchange note demand/exchange accounting ──
-		if (building.exchangeNote.exchangeValue >= details.transValue) {
-			building.exchangeNote.exchangeValue =
-				parseFloat(building.exchangeNote.exchangeValue) - parseFloat(details.transValue);
-		} else {
-			building.exchangeNote.demandValue =
-				parseFloat(building.exchangeNote.demandValue || 0) + parseFloat(details.transValue);
-		}
-
-		if (!building.exchangeNote.loanValue) building.exchangeNote.loanValue = 0;
-		building.exchangeNote.loanValue =
-			parseFloat(building.exchangeNote.loanValue) + parseFloat(details.transValue);
-
-		return { handled: true, block: building };
+		note.loanValue = this.#n(note.loanValue) + amount;
+		this.#txSetAccount(note, { loanValue: note.loanValue });
+		b.loanValue = note.loanValue;
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -31682,11 +31032,11 @@ static Base64 = {
 		// ── Load the current budget ──
 		const id = await this.generateKey(10);
 		await this.setPrivateKey(this.#budgetSecret, id);
-		let budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id));
+		let budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 
 		if (!budgetBlock || !budgetBlock.agreement) {
 			// Same fallback as ADDITEM / UPDATEITEM: try the `true` public key.
-			budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id, true));
+			budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 			if (!budgetBlock || !budgetBlock.agreement) {
 				this.errorMessage("No Budget found associated with this item");
 				return { handled: false, reason: "CANCELITEM:no-budget" };
@@ -31755,17 +31105,13 @@ static Base64 = {
 		// Legacy uses the same rule as ADDITEM / UPDATEITEM:
 		//   business budget held by this note → note.budgetKey
 		//   otherwise                        → #budgetSecret
-		const signKey = (note.budgetKey && budget.budgetType === "business")
-			? note.budgetKey
-			: this.#budgetSecret;
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(signKey, sid);
-		building.budgetKey  = await this.getPublicKey(sid, true);
-		building.__postSign = {
-			field: "budgetSign",
-			key: signKey,
-			text: "__blockID",
-		};
+		const signKey = this.#budgetSigningKey(note, budgetBlock.agreement);
+		if (!signKey) {
+			this.errorMessage("No budget signing key on this note for budget " + budgetBlock.agreement.budgetID);
+			return { handled: false, reason: "<TYPE>:no-sign-key" };
+		}
+		building.budgetKey  = await this.#publicKeyOf(signKey);
+		building.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
 
 		// No __fixBudgetItems — CANCELITEM doesn't patch the array, it removes an entry.
 
@@ -31805,12 +31151,12 @@ static Base64 = {
 		// ── Load the current budget ──
 		const id = await this.generateKey(10);
 		await this.setPrivateKey(this.#budgetSecret, id);
-		let budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id));
+		let budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 
 		if (!budgetBlock || !budgetBlock.agreement) {
 			// Legacy's UPDATEBUDGET path also falls back to the "true" public key
 			// when the plain key misses — mirror that.
-			budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id, true));
+			budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 			if (!budgetBlock || !budgetBlock.agreement) {
 				this.errorMessage("No Budget found associated with this item");
 				return { handled: false, reason: "UPDATEITEM:no-budget" };
@@ -31929,6 +31275,11 @@ static Base64 = {
 		building.transValue   = details.agreement.itemValue;
 		building.referenceID  = budget.item.itemID;
 		building.referenceKey = budget.budgetID;
+		building.budgetID = budget.budgetID;
+		const genesis = await this.#budgetGenesis(budget.budgetID);
+		const itemPayload = { budgetID: budget.budgetID, itemID: building.referenceID };
+		await this.#txAttachRef(building, itemPayload, note);
+		if (genesis && genesis.shareholderKey) building.recipient = await this.#sealFor(genesis.shareholderKey, itemPayload);
 
 		// ── Sign the budget block ──
 		// Legacy signs with note.budgetKey when the budget is a business budget
@@ -31941,17 +31292,13 @@ static Base64 = {
 		// In practice the note's budgetKey exists only for business budgets,
 		// and legacy uses note.budgetKey when present, falling back to
 		// #budgetSecret otherwise. Same rule applies here.
-		const signKey = (note.budgetKey && budget.budgetType === "business")
-			? note.budgetKey
-			: this.#budgetSecret;
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(signKey, sid);
-		building.budgetKey  = await this.getPublicKey(sid, true);
-		building.__postSign = {
-			field: "budgetSign",
-			key: signKey,
-			text: "__blockID",
-		};
+		const signKey = this.#budgetSigningKey(note, budgetBlock.agreement);
+		if (!signKey) {
+			this.errorMessage("No budget signing key on this note for budget " + budgetBlock.agreement.budgetID);
+			return { handled: false, reason: "<TYPE>:no-sign-key" };
+		}
+		building.budgetKey  = await this.#publicKeyOf(signKey);
+		building.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
 
 		// ── Defer the block ID fixup for budgetItems ──
 		// The placeholder at index N must become the *final* blockID, which we
@@ -31993,102 +31340,273 @@ static Base64 = {
 	//   8. newBlock.exchangeNote = currentNote.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleInterestPay(ctx) {
-		const { note, details, currentNote, formerBlock } = ctx;
-
-		// ── Step 1: find the agreement on the note's block ──
-		const agrees = await this.getNoteAgreements();
-		if (!agrees || !Object.keys(agrees).includes(details.agreement.agreeID)) {
-			this.errorMessage(
-				"Agreement Not Found on Note's Block: " + (note.blockID || "") +
-				", Agreement ID: " + details.agreement.agreeID
-			);
-			return { handled: false, reason: "INTERESTPAY:agreement-not-found" };
+		const { note, details, currentNote } = ctx;
+		const agreeID = details.agreement && details.agreement.agreeID;
+		if (!agreeID || !(ctx.formerBlock.agreements || {})[agreeID]) {
+			return this.#txFail("INTERESTPAY:no-agreement", "That loan agreement is not on this note.");
 		}
-		const agreement = JSON.parse(JSON.stringify(details.agreement));
-
-		// ── Step 2: reconcile accountData.loanValue from the loan block ──
-		const accountData = await this.getAccountData() || {};
-		if (accountData.loanID) {
-			const tranBlock = await this.getTransBlock(1, { blockID: accountData.loanID });
-			const tb = tranBlock[0];
-			if (tb && tb.loanValue) {
-				accountData.loanValue = tb.loanValue;
-			}
+		if (!currentNote || typeof currentNote.exchangeID !== "string" || currentNote.exchangeID.length !== 171) {
+			return this.#txFail("INTERESTPAY:no-market", "No exchange market to pay interest to.");
 		}
-		if (!accountData.loanValue) accountData.loanValue = 0;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0) || amount > this.#n(note.noteValue)) return this.#txFail("INTERESTPAY:bad-amount", "Not enough credit to pay this interest.");
 
-		// ── Step 3: create a fresh exchange-note agreement key ──
-		// Legacy uses `currentNote.agreement` (a fresh key pair) so the
-		// exchange note can decrypt the incoming receive. The agreeID becomes
-		// the exchange-note public key.
-		const newExchangeAgreementKey = await this.generateKey(10, true, true);
-		const eid = await this.generateKey(10);
-		await this.setPrivateKey(newExchangeAgreementKey, eid);
-		const exchangeAgreementPub = await this.getPublicKey(eid, true);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "INTERESTPAY";
+		b.transValue = amount;
 
-		if (!currentNote) {
-			this.errorMessage("No exchange note to receive interest.");
-			return { handled: false, reason: "INTERESTPAY:no-exchange-note" };
+		const agreement = this.#txClone(details.agreement);
+		delete agreement.privateKey;
+		const period = parseInt(this.calculateTime(agreement.payPeriod || "1 weeks")) || parseInt(this.calculateTime("1 weeks"));
+		agreement.payTime = parseInt(this.currentTime()) + period;
+
+		const payload = { agreeID, value: amount, payer: note.noteAddress };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(currentNote.exchangeID, payload);
+		b.agreement = agreement;
+		b.__selfAgreement = agreeID;
+
+		note.loanValue = Math.max(0, this.#n(note.loanValue) - amount);
+		this.#txSetAccount(note, { loanValue: note.loanValue });
+		b.loanValue = note.loanValue;
+
+		const exNote = this.#txClone(currentNote);
+		exNote.exchangeValue = this.#n(exNote.exchangeValue) + amount;
+		b.exchangeNote = exNote;
+		return { handled: true, block: b };
+	}
+
+		// ═══════════════════════════ SECURITIES ═══════════════════════════
+	static async #txBuySecurity(ctx, kind) {
+		const { note, details } = ctx;
+		const type = kind === "stock" ? "BUYSTOCK" : "BUYBOND";
+		const budgetBlock = await this.getCurrentBudgetBlock(details.budgetID);
+		const genesis = await this.#budgetGenesis(details.budgetID);
+		if (!budgetBlock || !budgetBlock.agreement || !genesis) return this.#txFail(type + ":no-budget", "That budget was not found.");
+
+		const budget = budgetBlock.agreement;
+		if (kind === "stock" && budget.budgetType !== "business") return this.#txFail(type + ":not-business", "Stock can only be bought from a business budget.");
+		if (kind === "bond" && budget.budgetType !== "governmental") return this.#txFail(type + ":not-governmental", "Bonds can only be bought from a governmental budget.");
+
+		let amount = this.#n(details.transValue);
+		if (budget.budgetCredit && budget.budgetCredit !== note.noteType) {
+			const ex = await this.getExchangeValue(budget.budgetCredit, note.noteType);
+			amount = amount * this.#n(ex && ex[1]);
 		}
-		currentNote.agreement = exchangeAgreementKey;
+		if (!(amount > 0) || amount > this.#n(note.noteValue)) return this.#txFail(type + ":insufficient", "Not enough credit for this purchase.");
 
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "INTERESTPAY";
-		building.transValue = details.transValue;
+		const seller = kind === "stock"
+			? genesis.productNote && genesis.productNote.motherKey
+			: genesis.exchangeNote && genesis.exchangeNote.exchangeID;
+		if (typeof seller !== "string" || ![128, 171].includes(seller.length)) return this.#txFail(type + ":no-seller", "This budget has no seller address.");
 
-		// Delete any prior agreement entry — legacy did the same before
-		// adding the new one.
-		if (building.agreements && building.agreements[agreement.agreeID]) {
-			delete building.agreements[agreement.agreeID];
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = type;
+		b.transValue = amount;
+		b.budgetID = details.budgetID;
+
+		const payload = { buyerAddress: note.noteAddress, budgetID: details.budgetID, amount, kind };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(seller, payload);
+		b.agreement = { budgetID: details.budgetID, name: budget.name, budgetType: budget.budgetType, stockID: budget.stockID };
+		return { handled: true, block: b };
+	}
+
+	// Primary market only: run by the budget owner (or the governmental creator).
+	static async #txSoldSecurity(ctx, kind) {
+		const { note, response } = ctx;
+		const type = kind === "stock" ? "SOLDSTOCK" : "SOLDBOND";
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail(type + ":not-addressed");
+		const req = opened.obj;
+
+		const budgetPub = await this.#budgetPubOf(note);
+		if (!budgetPub || budgetPub !== response.budgetID) return this.#txFail(type + ":not-owner", "This note does not own that budget.");
+		const budgetBlock = await this.getCurrentBudgetBlock(budgetPub);
+		if (!budgetBlock || !budgetBlock.agreement) return this.#txFail(type + ":no-budget");
+		const budget = budgetBlock.agreement;
+		const amount = this.#n(response.transValue);
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = type;
+		b.transValue = amount;
+		b.budgetID = budgetPub;
+		await this.#txPairWith(b, response, req.privateKey, true);
+
+		const saleKey = await this.generateKey(10, true, true);
+		b.saleKey = await this.#publicKeyOf(saleKey);
+		const secret = {
+			budgetID : budgetPub,
+			stockID  : budget.stockID,
+			saleKey,
+			agreeType: kind === "stock" ? "STOCK" : "BOND",
+			transTime: this.currentTime(),
+			motherKey: req.buyerAddress,
+		};
+
+		if (kind === "stock") {
+			const { stock, pay } = this.#txStockShares(budget, amount, false);
+			Object.assign(secret, { stock, pay, value: amount, shareKey: (note.shareKeys || {})[budgetPub] || "" });
+			let pn = (await this.getCurrentExchangeNote(budget.stockID).catch(() => null)) || budgetBlock.productNote;
+			if (pn) { pn = this.#txClone(pn); pn.exchangeValue = this.#n(pn.exchangeValue) + amount; b.productNote = pn; }
+		} else {
+			Object.assign(secret, {
+				value: amount, interestRate: this.interestRate, payPeriod: "1 weeks",
+				bondID: budget.stockID ? budget.stockID.replace(/CRD$/, "BND") : "",
+			});
+			const ex = this.#txClone(ctx.currentNote || budgetBlock.exchangeNote);
+			if (ex) { ex.exchangeValue = this.#n(ex.exchangeValue) + amount; b.exchangeNote = ex; }
 		}
 
-		// ── Step 4: change agreeID to the exchange-note key ──
-		agreement.agreeID = exchangeAgreementPub;
-		details.recipient = agreement.agreeID;
+		if (!note.holders || typeof note.holders !== "object") note.holders = {};
+		(note.holders[budgetPub] = note.holders[budgetPub] || []).push({
+			address: req.buyerAddress, kind,
+			stock: secret.stock || 0, pay: secret.pay || 0, value: amount,
+			interestRate: secret.interestRate || 0,
+			payTime: parseInt(this.currentTime()) + parseInt(this.calculateTime("1 weeks")),
+			payPeriod: "1 weeks",
+		});
 
-		// ── Step 5: update loanValue, loanID ──
-		accountData.loanValue = parseFloat(accountData.loanValue) - parseFloat(details.transValue);
-		note.loanValue = accountData.loanValue;
-		accountData.loanID = building.blockID || "";
-		building.loanValue = parseFloat(accountData.loanValue).toFixed(2);
-		note.accountData = accountData;
+		await this.#txAttachRef(b, secret, note);
+		b.recipient = await this.#sealFor(req.buyerAddress, secret);
+		b.agreement = { budgetID: budgetPub, name: budget.name, budgetType: budget.budgetType, stockID: budget.stockID };
+		return { handled: true, block: b };
+	}
 
-		// ── Step 6: recompute payTime ──
-		const period = agreement.payPeriod && agreement.payPeriod.length &&
-					   agreement.payPeriod.lastIndexOf("s") === agreement.payPeriod.length - 1
-			? agreement.payPeriod
-			: "1 weeks";
-		agreement.payTime = parseInt(this.currentTime()) +
-							parseInt(this.calculateTime(period));
+	static async #txQuoteSecurity(ctx, kind) {
+		const { note, response } = ctx;
+		const type = kind === "stock" ? "QUOTESTOCK" : "QUOTEBOND";
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail(type + ":not-addressed");
+		const s = opened.obj;
 
-		// ── Step 7: attach the agreement ──
-		building.agreement = JSON.parse(JSON.stringify(agreement));
-		building.agreements[agreement.agreeID] = building.blockID || "";
+		const units = kind === "stock" ? this.#n(s.stock) : this.#n(s.value);
+		if (!(units > 0)) return this.#txFail(type + ":nothing-to-quote");
 
-		// ── Step 8: exchange value top-up ──
-		if (!currentNote.exchangeValue) currentNote.exchangeValue = 0;
-		currentNote.exchangeValue = parseFloat(currentNote.exchangeValue) + parseFloat(details.transValue);
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = type;
+		b.transValue = units;                       // child note's starting value
+		b.budgetID = s.budgetID;
+		await this.#txPairWith(b, response, s.privateKey, true);
 
-		// If the exchange note is fiat-based, enforce the mother keys.
-		const motherKeys = await this.#generateMotherKeys();
-		const testType   = note.noteType.slice(0, note.noteType.lastIndexOf("CRD"));
-		if (motherKeys.noteAddresses[testType] &&
-			currentNote.exchangeKey &&
-			currentNote.exchangeKey !== motherKeys.noteAddresses[testType]) {
-			const mid = await this.generateKey(10);
-			await this.setPrivateKey(motherKeys.noteAddresses[testType], mid);
-			currentNote.exchangeID   = await this.getPublicKey(mid);
-			currentNote.exchangeKey  = await this.getPrivateKey(mid);
-			const bid = await this.generateKey(10);
-			await this.setPrivateKey(motherKeys.budgetIDS[testType], bid);
-			currentNote.budgetID     = await this.getPublicKey(bid);
+		const listKey = kind === "stock" ? "stockNotes" : "bondNotes";
+		if (!Array.isArray(note[listKey])) note[listKey] = [];
+		const existing = note[listKey].find((x) => x && x.budgetID === s.budgetID && x.address);
+
+		const childPayload = { budgetID: s.budgetID, units, pay: this.#n(s.pay), shareKey: s.shareKey || "", kind };
+		await this.#txAttachRef(b, childPayload, note);
+
+		const record = existing || { budgetID: s.budgetID, address: "", stock: 0, pay: 0, value: 0 };
+		record.transTime = this.currentTime();
+		if (kind === "stock") { record.stock = this.#n(record.stock) + units; record.pay = this.#n(record.pay) + this.#n(s.pay); }
+		else record.value = this.#n(record.value) + units;
+		if (s.saleKey) record.hash = await this.Sign(s.saleKey, record.transTime + "|" + units);
+
+		if (existing) {
+			b.recipient = await this.#sealFor(existing.address, childPayload);    // child runs STOCKRECIEVE / BONDRECIEVE
+		} else {
+			const childSecret   = await this.generateKey(50, true);
+			const childAddress  = await this.#publicKeyOf(childSecret);
+			const childBlockKey = await this.generateKey(30, true, true);
+			b.splitID       = this.#txRandom(24);
+			b.childBlockKey = await this.#publicKeyOf(childBlockKey);
+			b.__splitFor    = { secret: childSecret };
+			record.address  = childAddress;
+			note[listKey].push(record);
+
+			this.#quoteCurrentNote = {
+				...this.#txClone(this.defaultScriptbill),
+				walletID    : note.walletID,
+				noteSecret  : childSecret,
+				noteAddress : childAddress,
+				blockKey    : childBlockKey,
+				noteValue   : units,
+				pay         : this.#n(s.pay),
+				transType   : type,
+				noteType    : kind === "stock" ? s.stockID : (s.bondID || s.stockID),
+				motherKey   : s.motherKey || note.noteAddress,
+				budgetID    : s.budgetID,               // public
+				shareKey    : s.shareKey || "",
+				noteServer  : note.noteServer,
+				noteKey     : this.#txRandom(12),
+				noteSalt    : this.#txRandom(192),
+				noteFormular: this.generateRandomNumberAsString(32),
+				interestRate: s.interestRate,
+				payPeriod   : s.payPeriod,
+				transTime   : this.currentTime(),
+			};
+			this.#isQuotedNote = true;
+			b.recipient = "";
 		}
+		b.agreement = { budgetID: s.budgetID, stockID: s.stockID || s.bondID, agreeType: kind === "stock" ? "STOCK" : "BOND" };
+		return { handled: true, block: b };
+	}
 
-		// ── Step 9: attach the updated exchange note ──
-		building.exchangeNote = JSON.parse(JSON.stringify(currentNote));
+	// Paid from the market pool, not the payer's note (value 0 for the note).
+	static async #txPaySecurity(ctx, kind) {
+		const { note, details } = ctx;
+		const type = kind === "stock" ? "STOCKPAY" : "BONDPAY";
+		const budgetPub = await this.#budgetPubOf(note);
+		const budgetBlock = budgetPub && await this.getCurrentBudgetBlock(budgetPub);
+		if (!budgetBlock || !budgetBlock.agreement) return this.#txFail(type + ":no-budget");
+		const budget = budgetBlock.agreement;
 
-		return { handled: true, block: building };
+		const now = this.#n(this.currentTime());
+		const holders = (note.holders || {})[budgetPub] || [];
+		const idx = Number.isInteger(details.payeeIndex)
+			? details.payeeIndex
+			: holders.findIndex((h) => h && h.kind === kind && this.#n(h.payTime) <= now);
+		const h = holders[idx];
+		if (!h || h.kind !== kind) return this.#txFail(type + ":no-holder-due", "No holder is due a payment yet.");
+		if (this.#n(h.payTime) > now) return this.#txFail(type + ":not-due", "That holder's payment is not due yet.");
+
+		let amount, market, field;
+		if (kind === "stock") {
+			field  = "productNote";
+			market = this.#txClone((await this.getCurrentExchangeNote(budget.stockID).catch(() => null)) || budgetBlock.productNote);
+			amount = (this.#n(market && market.exchangeValue) - this.#n(budget.value)) * this.#n(h.pay);
+		} else {
+			field  = "exchangeNote";
+			market = this.#txClone(ctx.currentNote || budgetBlock.exchangeNote);
+			amount = this.#n(h.value) * (this.#n(h.interestRate) || this.#n(this.interestRate) || 0.01);
+		}
+		if (!market || !(amount > 0) || amount > this.#n(market.exchangeValue)) {
+			return this.#txFail(type + ":nothing-to-pay", "The market has nothing available to pay right now.");
+		}
+		market.exchangeValue = this.#n(market.exchangeValue) - amount;
+		h.payTime = now + (parseInt(this.calculateTime(h.payPeriod || "1 weeks")) || parseInt(this.calculateTime("1 weeks")));
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = type;
+		b.transValue = amount;
+		b.budgetID = budgetPub;
+		b[field] = market;
+
+		const payload = { budgetID: budgetPub, value: amount, kind };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(h.address, payload);
+		b.agreement = { budgetID: budgetPub, stockID: budget.stockID, agreeType: kind === "stock" ? "STOCK" : "BOND" };
+		return { handled: true, block: b };
+	}
+
+	// On a CRD note: receive a dividend / interest. On a STK/BND note: receive merged units.
+	static async #txReceiveSecurity(ctx, kind) {
+		const { note, response } = ctx;
+		const type = kind === "stock" ? "STOCKRECIEVE" : "BONDRECIEVE";
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail(type + ":not-addressed");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = type;
+		b.transValue = this.#n(response.transValue);
+		b.budgetID = response.budgetID;
+		await this.#txPairWith(b, response, opened.obj.privateKey);
+
+		if (response.transType === "QUOTESTOCK") note.pay = this.#n(note.pay) + this.#n(opened.obj.pay);
+		if (opened.obj.shareKey && !note.shareKey) note.shareKey = opened.obj.shareKey;
+		if (response.productNote) b.productNote = this.#txClone(response.productNote);
+		b.agreement = { budgetID: response.budgetID, agreeType: kind === "stock" ? "STOCK" : "BOND" };
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -32104,77 +31622,53 @@ static Base64 = {
 	//   4. Set building.transValue = agreement.value.
 	//   5. Encrypt the agreement for the sender.
 	// ──────────────────────────────────────────────────────────────────────────
+	// Receiver declines a transfer (value 0). The sender can then CANCEL to refund itself.
 	static async #txHandleCancelled(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail("CANCELLED:not-addressed", "This transfer is not addressed to this note.");
 
-		if (!response || !this.#transSend.includes(response.transType) && response.transType !== "SPLIT") {
-			this.errorMessage("Can't Cancel an Agreement without a valid send block!");
-			return { handled: false, reason: "CANCELLED:no-send" };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "CANCELLED";
+		b.transValue = this.#n(response.transValue);
+		b.billed = false;
+		await this.#txPairWith(b, response, opened.obj.privateKey);
+		return { handled: true, block: b };
+	}
+
+	// ═══════════════════════════ AGREEMENTS ═══════════════════════════
+	// Manual: the note pays (−). Auto (via #agreeBlock): billed:false; the
+	// agreement holder's next block deducts it through #autoDeductions.
+	static async #txHandleAgreeSend(ctx) {
+		const { note, details } = ctx;
+		const agreement = this.#txClone(details.agreement);
+		if (!agreement || !agreement.agreeID || typeof agreement.agreeKey !== "string") return this.#txFail("AGREESEND:bad-agreement");
+
+		const holder = this.#agreeBlock;
+		const owned = (ctx.formerBlock.agreements || {})[agreement.agreeID] ||
+			(holder && holder.agreements && holder.agreements[agreement.agreeID]);
+		if (!owned) return this.#txFail("AGREESEND:not-registered", "That agreement is not registered on this note.");
+
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("AGREESEND:bad-amount");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "AGREESEND";
+		b.transValue = amount;
+		if (holder && holder.blockID) {
+			b.billed = false;
+			b.referenceID = holder.blockID;
+			b.referenceKey = agreement.agreeID;
+		} else if (amount > this.#n(note.noteValue)) {
+			return this.#txFail("AGREESEND:insufficient", "Not enough credit to pay this agreement.");
 		}
 
-		// ── Step 1: find the agreement ──
-		let found = null;
-		let foundIndex = -1;
-		const agrees = (note.agreements || []).slice();
-		for (let i = 0; i < agrees.length; i++) {
-			const a = agrees[i];
-			if (!a || !a.key) continue;
-			const [privKey, signKey] = a.key.split("----");
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(privKey, id);
-			const raw = await this.#decrypt(response.recipient, id);
-			if (this.isJsonable(raw)) {
-				found = JSON.parse(raw);
-				foundIndex = i;
-				break;
-			}
-			const id2 = await this.generateKey(10);
-			await this.setPrivateKey(signKey, id2);
-			const raw2 = await this.#decrypt(response.recipient, id2);
-			if (this.isJsonable(raw2)) {
-				found = JSON.parse(raw2);
-				foundIndex = i;
-				break;
-			}
-		}
-
-		if (!found) {
-			this.errorMessage("CANCELLED: agreement not found on this note.");
-			return { handled: false, reason: "CANCELLED:not-found" };
-		}
-
-		const agreement = JSON.parse(JSON.stringify(found));
-
-		// ── Step 2: sign the sender ──
-		const senderBlockKey = note.unfulfilled && note.unfulfilled[agreement.senderID];
-		if (senderBlockKey) {
-			const sid = await this.generateKey(10);
-			await this.setPrivateKey(senderBlockKey, sid);
-			agreement.senderSign = await this.Sign(senderBlockKey, agreement.senderID);
-			agreement.senderKey  = await this.getPublicKey(sid, true);
-			delete note.unfulfilled[agreement.senderID];
-		}
-
-		// ── Step 3: remove the agreement ──
-		note.agreements.splice(foundIndex, 1);
-
-		// ── Step 4: build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "CANCELLED";
-		building.transValue = agreement.value;
-		building.noteType   = note.noteType;
-
-		// ── Step 5: encrypt for the sender ──
-		const encFor = response.blockKey;
-		const idr = await this.generateKey(10);
-		await this.setPublicKey(encFor, idr);
-		const encKey = await this.getPublicKey(idr, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
-
-		building.agreement  = JSON.parse(JSON.stringify(agreement));
-		building.agreements[agreement.agreeID] = building.blockID || "";
-
-		return { handled: true, block: building };
+		delete agreement.privateKey;
+		const payload = this.#txClone(agreement);
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(agreement.agreeKey, payload);
+		b.agreement = await this.#rawHash(this.#canon(agreement));
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -32194,107 +31688,31 @@ static Base64 = {
 	//      AGREEMENTUPDATE; otherwise keep AGREEMENTSIGN.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleAgreementSign(ctx) {
-		const { note, details, response, formerBlock } = ctx;
-
-		if (!response || (response.transType !== "AGREEMENTREQUEST" && response.transType !== "AGREEMENTSIGN")) {
-			this.errorMessage("Can't Sign an Agreement without a valid Agreement Request!");
-			return { handled: false, reason: "AGREEMENTSIGN:no-request" };
+		const { note, response } = ctx;
+		const opened = await this.#txOpenAny(response.recipient, this.#noteKeyRing(note));
+		if (!opened || !opened.obj || !opened.obj.privateKey) {
+			return this.#txFail("AGREEMENTSIGN:not-addressed", "This agreement request is not addressed to this note.");
 		}
+		const payload = opened.obj;
+		const held = this.#agreementKeyFor(note, payload.agreeID);
 
-		// ── Step 1: find the agreement ──
-		let found = null;
-		let foundIndex = -1;
-		const agrees = (note.agreements || []).slice();
-		for (let i = 0; i < agrees.length; i++) {
-			const a = agrees[i];
-			if (!a || !a.key) continue;
-			const [privKey, signKey] = a.key.split("----");
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(privKey, id);
-			const raw = await this.#decrypt(response.recipient, id);
-			if (this.isJsonable(raw)) {
-				found = JSON.parse(raw);
-				foundIndex = i;
-				break;
-			}
-			// Second attempt with the signKey.
-			const id2 = await this.generateKey(10);
-			await this.setPrivateKey(signKey, id2);
-			const raw2 = await this.#decrypt(response.recipient, id2);
-			if (this.isJsonable(raw2)) {
-				found = JSON.parse(raw2);
-				foundIndex = i;
-				break;
-			}
-		}
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "AGREEMENTSIGN";
+		b.transValue = 0;
+		await this.#txPairWith(b, response, payload.privateKey);
 
-		if (!found) {
-			// ── Cancellation branch ──
-			if (this.alertDetails && !this.#isExchangeMarketMining) {
-				const shouldCancel = await this.createConfirm("Would you rather Cancel the Agreement?");
-				if (shouldCancel) {
-					details.transType = "CANCELLED";
-					// Re-enter via CANCELLED handler.
-					return this.#txHandleCancelled(ctx);
-				}
-			}
-			this.errorMessage("AGREEMENTSIGN: agreement not found on this note.");
-			return { handled: false, reason: "AGREEMENTSIGN:not-found" };
-		}
-
-		const agreement = JSON.parse(JSON.stringify(found));
-
-		// ── Step 2: sender's block key ──
-		const senderBlockKey = note.unfulfilled && note.unfulfilled[agreement.senderID];
-		if (!senderBlockKey) {
-			this.errorMessage("AGREEMENTSIGN: no unfulfilled entry for sender " + agreement.senderID);
-			return { handled: false, reason: "AGREEMENTSIGN:no-sender-key" };
-		}
-
-		// ── Step 3: sign the sender ──
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(senderBlockKey, sid);
-		agreement.senderSign = await this.Sign(senderBlockKey, agreement.senderID);
-		agreement.senderKey  = await this.getPublicKey(sid, true);
-
-		// ── Step 4: exchange-market nonce verification ──
-		if (this.#isExchangeMarketMining) {
-			// Legacy calls getData("verify_script_nonce", details.password, ...)
-			// when this.#isExchangeMarketMining is false and the note is the
-			// exchange note. In the migrated path this check happens in the
-			// caller (initiateExchange), not here. If you need it here, add it.
-		}
-
-		// ── Step 5: remove the agreement from the note ──
-		note.agreements.splice(foundIndex, 1);
-
-		// ── Step 6: build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "AGREEMENTSIGN";
-		building.transValue = 0;
-		building.noteType   = note.noteType;
-
-		// Encrypt for the sender.
-		const encFor = response.blockKey;
-		const idr = await this.generateKey(10);
-		await this.setPublicKey(encFor, idr);
-		const encKey = await this.getPublicKey(idr, true);
-		agreement.privateKey = agreement.privateKey || undefined;
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
-		building__privateKey	= agreement.privateKey;
+		const agreement = this.#txClone(payload);
 		delete agreement.privateKey;
+		if (held && held.signKey && agreement.senderID) agreement.senderSign = await this.Sign(held.signKey, agreement.senderID);
+		b.agreement = agreement;
+		b.referenceKey = agreement.agreeID;
+		if (b.agreements) delete b.agreements[agreement.agreeID];
+		note.agreements = (note.agreements || []).filter((a) => !a || a.agreeID !== agreement.agreeID);
 
-		building.agreement  = JSON.parse(JSON.stringify(agreement));
-		building.agreements[agreement.agreeID] = building.blockID || "";
-
-		// ── Step 7: morph to AGREEMENTUPDATE if the response was AGREEMENTSIGN ──
-		if (response.transType === "AGREEMENTSIGN") {
-			building.transType  = "AGREEMENTUPDATE";
-			building.transValue = 0;
-			delete building.agreements[response.agreement && response.agreement.agreeID];
+		if (typeof response.blockKey === "string" && response.blockKey.length === 128) {
+			b.recipient = await this.#sealFor(response.blockKey, agreement);
 		}
-
-		return { handled: true, block: building };
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -32310,62 +31728,22 @@ static Base64 = {
 	//   5. Encrypt the agreement for the recipient.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleAgreementRequest(ctx) {
-		const { note, details, formerBlock } = ctx;
+		const { details, response } = ctx;
+		const agreement = this.#txClone(details.agreement);
+		if (!agreement || !agreement.agreeID || typeof agreement.agreeKey !== "string") return this.#txFail("AGREEMENTREQUEST:bad-agreement");
 
-		const agreement = JSON.parse(JSON.stringify(details.agreement));
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "AGREEMENTREQUEST";
+		b.transValue = 0;
+		b.referenceID = details.referenceID || (response && response.blockID) || "";
+		b.referenceKey = agreement.agreeID;
 
-		// Step 1 — force the recipient to be the agreement's own agreeKey.
-		if (agreement.agreeKey !== details.recipient) {
-			this.errorMessage(
-				"Can't run an agreement request without using the ID as recipient. " +
-				"Script automatically reverting to the agreement ID"
-			);
-			details.recipient = agreement.agreeKey;
-		}
-
-		// Step 2 — receiver key.
-		const privKey = agreement.privateKey || await this.generateKey(25, true, true);
-
-		// Step 3 — sign the receiver identity.
-		agreement.recieverID  = building.blockID || ""; // filled in post-finalize below
-		agreement.recieverKey = await this.getPublicKeyFromPrivate(privKey);
-		agreement.recieverSign = await this.Sign(privKey, agreement.recieverID);
-		agreement.privateKey   = privKey;
-
-		// Note: recieverID depends on the final blockID. We defer the signature
-		// to post-finalize via __postSign on the receiver fields.
-		delete agreement.recieverSign;
-
-		// Step 4 — blockRef + signRef.
-		const bid = await this.generateKey(10);
-		await this.setPrivateKey(privKey, bid);
-		const pubKey = await this.getPublicKey(bid, true);
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "AGREEMENTREQUEST";
-		building.transValue = details.transValue || 0;
-		building.noteType   = note.noteType;
-		building.blockRef   = pubKey;
-		building.signRef    = await this.generateKey(20);
-
-		// Step 5 — encrypt for the recipient.
-		const idr = await this.generateKey(10);
-		await this.setPublicKey(details.recipient, idr);
-		const encKey = await this.getPublicKey(idr, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
-
-		// Step 6 — attach the agreement so it can be verified.
-		building.agreement = JSON.parse(JSON.stringify(agreement));
-		building__privateKey  = building.agreement.privateKey;
-		delete building.agreement.privateKey;
-
-		// Step 7 — receiver sign happens post-finalize (needs blockID).
-		building.__postSign = [
-			{ field: "agreement.recieverID",   key: null, text: "__blockID", isSetter: true },
-			{ field: "agreement.recieverSign", key: privKey, text: "__blockID" },
-		];
-
-		return { handled: true, block: building };
+		delete agreement.privateKey;
+		const payload = this.#txClone(agreement);
+		await this.#txAttachRef(b, payload, ctx.note);
+		b.recipient = await this.#sealFor(agreement.agreeKey, payload);
+		b.agreement = agreement;
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -32439,6 +31817,87 @@ static Base64 = {
 		await this.setPrivateKey(privKey, id);
 		return await this.getPublicKey(id, true);
 	}
+
+	// ═══════════════════════════ PRODUCTS ═══════════════════════════
+	static async #txProductPurchase(ctx, kind) {
+		const { note, details } = ctx;
+		const versions = (await this.getTransBlock(50, { productID: details.productID }))
+			.filter((x) => ["CREATEPRODUCT", "UPDATEPRODUCT"].includes(x.transType) && !this.isRejectedBlock(x.blockID))
+			.sort((a, b) => this.#n(b.transTime) - this.#n(a.transTime));
+		const product = versions[0];
+		if (!product || !product.agreement || !product.agreement.productConfig) {
+			return this.#txFail(kind + ":no-product", "That product was not found. Check the product ID and try again.");
+		}
+
+		const cfg = this.#txClone(product.agreement.productConfig);
+		if (!(parseInt(cfg.units) > 0)) return this.#txFail(kind + ":sold-out", "That product is out of stock right now.");
+
+		const price = kind === "BUYPRODUCT" ? this.#n(cfg.value) : this.#n(details.transValue);
+		if (!(price > 0)) return this.#txFail(kind + ":bad-amount", "Enter a payment greater than zero.");
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = kind;
+		b.transValue = price;
+		b.productID = product.productID;
+
+		const shortfall = Math.max(0, price - this.#n(note.noteValue));
+		if (shortfall > 0) {
+			const acct = (await this.getAccountData()) || {};
+			const rank = this.#scriptbillRanks[acct.rankCode || acct.rank];
+			const credit = (rank ? this.#n(rank.credit_level) : 100) - this.#n(note.loanValue);
+			if (shortfall > credit) {
+				return this.#txFail(kind + ":over-credit", "Not enough credit, and you've reached your credit limit. Buy more Scriptbill bonds for a higher limit.");
+			}
+			b.creditDraw = shortfall;
+			note.loanValue = this.#n(note.loanValue) + shortfall;
+			this.#txSetAccount(note, { loanValue: note.loanValue });
+			b.loanValue = note.loanValue;
+		}
+
+		cfg.units = parseInt(cfg.units) - 1;
+		const agreement = {
+			agreeID   : this.#txRandom(16),
+			agreeType : "PRODUCT",
+			productConfig: cfg,
+			value     : price,
+			payPeriod : (details.agreement && details.agreement.payPeriod) || "2 weeks",
+		};
+		if (details.agreement && details.agreement.purchaseURL) agreement.purchaseURL = details.agreement.purchaseURL;
+
+		if (kind === "PRODUCTSUB") {
+			if (!note.noteSubs || typeof note.noteSubs !== "object" || Array.isArray(note.noteSubs)) note.noteSubs = {};
+			const sub = note.noteSubs[product.productID] ||
+				{ ...this.#txClone(this.defaultSub), productID: product.productID, value: price, paid: 0 };
+			sub.paid = this.#n(sub.paid) + price;
+			sub.nextSub = parseInt(this.currentTime()) +
+				(parseInt(this.calculateTime(sub.subSpread || "1 weeks")) || parseInt(this.calculateTime("1 weeks")));
+			note.noteSubs[product.productID] = sub;
+			agreement.subConfig = sub;
+			b.expiry = sub.nextSub;
+		}
+
+		if (!Array.isArray(note.profitKeys)) note.profitKeys = [];
+		const profitKey = note.profitKeys.length < 24
+			? await this.generateKey(0, true)
+			: note.profitKeys[Math.floor(Math.random() * note.profitKeys.length)];
+		if (!note.profitKeys.includes(profitKey)) note.profitKeys.push(profitKey);
+		b.profitKey = await this.#publicKeyOf(profitKey);
+
+		let productNote = (await this.getCurrentExchangeNote(cfg.stockID).catch(() => null)) || product.productNote;
+		if (productNote && productNote.exchangeID) {
+			productNote = this.#txClone(productNote);
+			productNote.exchangeValue = this.#n(productNote.exchangeValue) + price;
+			if (productNote.demandValue) productNote.demandValue = this.#n(productNote.demandValue) - price;
+			b.productNote = productNote;
+		}
+
+		const payload = { ...agreement, buyer: note.noteAddress };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(product.productID, payload);
+		b.agreement = agreement;
+		this.#productBlock = product;
+		return { handled: true, block: b };
+	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
 	// PROFITRECIEVE
@@ -32453,69 +31912,18 @@ static Base64 = {
 	// (B) branch, which is a faithful port of the legacy tail.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleProfitReceive(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, response } = ctx;
+		const opened = await this.#txOpenAny(response.recipient, note.profitKeys || []);
+		if (!opened || !opened.obj || !opened.obj.privateKey) return this.#txFail("PROFITRECIEVE:not-addressed");
 
-		if (!response || response.transType !== "PROFITSHARING") {
-			this.errorMessage("PROFITRECIEVE requires a PROFITSHARING response.");
-			return { handled: false, reason: "PROFITRECIEVE:no-response" };
-		}
-
-		// ── Decrypt with each candidate key ──
-		let agreement = null;
-		if (details.recipient) {
-			const candidates = [];
-			if (note.noteSecret) candidates.push(note.noteSecret);
-			if (note.profitKeys) candidates.push(...note.profitKeys);
-
-			for (const priv of candidates) {
-				const id = await this.generateKey(10);
-				await this.setPrivateKey(priv, id);
-				const raw = await this.#decrypt(details.recipient, id);
-				if (this.isJsonable(raw)) {
-					agreement = JSON.parse(raw);
-					break;
-				}
-			}
-		}
-
-		if (!agreement) {
-			// Try the recipient's own block key.
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(note.blockKey, id);
-			const raw = await this.#decrypt(details.recipient, id);
-			if (this.isJsonable(raw)) agreement = JSON.parse(raw);
-		}
-
-		if (!agreement) {
-			this.errorMessage("PROFITRECIEVE: could not decrypt the agreement.");
-			return { handled: false, reason: "PROFITRECIEVE:decrypt-failed" };
-		}
-
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "PROFITRECIEVE";
-		building.transValue = this.#shareValue || details.transValue;
-		building.productID  = details.productID;
-		building.agreement  = JSON.parse(JSON.stringify(agreement));
-
-		// ── Reference to the sharing block ──
-		building.referenceID  = response.blockID;
-		building.referenceKey = agreement.agreeID;
-
-		// ── Attach product note if present ──
-		if (response.productNote) {
-			building.productNote = JSON.parse(JSON.stringify(response.productNote));
-		}
-
-		// ── Recipient = sender's blockKey ──
-		if (response.blockKey) {
-			const idr = await this.generateKey(10);
-			await this.setPublicKey(response.blockKey, idr);
-			const encKey = await this.getPublicKey(idr, true);
-			building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
-		}
-
-		return { handled: true, block: building };
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "PROFITRECIEVE";
+		b.transValue = this.#n(response.transValue);
+		b.productID = response.productID;
+		b.nextRecipient = response.nextRecipient;
+		b.agreement = this.#txClone(response.agreement);
+		await this.#txPairWith(b, response, opened.obj.privateKey);
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -32526,36 +31934,29 @@ static Base64 = {
 	// #shareValue to the next product block in the chain. The recipient is
 	// the next block's `profitKey`.
 	// ──────────────────────────────────────────────────────────────────────────
+	// response = the purchase block of the buyer being paid
 	static async #txHandleProfitSharing(ctx) {
-		const { note, details, formerBlock } = ctx;
+		const { note, details, response } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0) || amount > this.#n(note.noteValue)) return this.#txFail("PROFITSHARING:bad-amount");
 
-		if (!this.#shareValue) {
-			this.errorMessage("No share value to send for PROFITSHARING.");
-			return { handled: false, reason: "PROFITSHARING:no-share" };
-		}
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "PROFITSHARING";
+		b.transValue = amount;
+		b.productID = response.productID;
+		b.nextRecipient = details.nextRecipient || response.blockID;
+		b.referenceKey = response.blockID;
+		b.agreement = {
+			productConfig: this.#txClone((response.agreement && response.agreement.productConfig) || {}),
+			payPeriod    : (response.agreement && response.agreement.payPeriod) || "2 weeks",
+		};
 
-		const next = await this.getTransBlock(1, { productBlockID: details.productID });
-		if (!next.length || !next[0].profitKey) {
-			// No next block in the chain — the note keeps the share.
-			this.errorMessage("No next product block to send profit to.");
-			return { handled: false, reason: "PROFITSHARING:no-next" };
-		}
-
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "PROFITSHARING";
-		building.transValue = this.#shareValue;
-		building.productID  = details.productID;
-
-		// ── Encrypt the agreement for the next block's profitKey ──
-		const idr = await this.generateKey(10);
-		await this.setPublicKey(next[0].profitKey, idr);
-		const encKey = await this.getPublicKey(idr, true);
-		building.recipient = this.encrypt(JSON.stringify(details.agreement), encKey);
-
-		building.agreement = JSON.parse(JSON.stringify(details.agreement));
-
-		return { handled: true, block: building };
+		const payload = { productID: response.productID, value: amount, purchase: response.blockID };
+		await this.#txAttachRef(b, payload, note);
+		b.recipient = await this.#sealFor(response.profitKey, payload);
+		return { handled: true, block: b };
 	}
+
 	
 	// ──────────────────────────────────────────────────────────────────────────
 	// PRODUCTSUB
@@ -33290,547 +32691,218 @@ static Base64 = {
 	// The caller is responsible for storing it and sharing it.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txFinalize(ctx, building) {
-		let { note, details, currentNote, formerBlock } = ctx;
+		const { note, details } = ctx;
+		const currentNote = ctx.currentNote;
+		const parent = ctx.parentBlock;
+		let nb = this.#txClone(building);
 
-		ctx.prevBlockKey = note.blockKey;
-
-		let newBlock = JSON.parse(JSON.stringify(building));
-
-		// ─────────────────────────────────────────────────────────────────
-		// (A) Restore defaults, sync type/value/noteType/creditType/server.
-		// ─────────────────────────────────────────────────────────────────
-		if (!newBlock.noteValue) newBlock.noteValue = note.noteValue;
-		if (!newBlock.noteID)    newBlock.noteID    = note.noteID;
-		if (!newBlock.transType) newBlock.transType = details.transType;
-		if (details.recipient) this.#Reipient = details.recipient;
-
-		if (newBlock.transType == "UPDATE" || newBlock.transType == "CREATE") {
-			newBlock.transValue = 0;
-		} else if (details.transValue != undefined) {
-			newBlock.transValue = details.transValue;
+		// ── A. type, amount, guards ──
+		nb.transType  = nb.transType || details.transType;
+		nb.transValue = this.#n(nb.transValue !== undefined ? nb.transValue : details.transValue);
+		if (["CREATE", "UPDATE"].includes(nb.transType)) nb.transValue = 0;
+		if (!this.#txValidAmount(nb.transValue)) {
+			this.errorMessage("Invalid transaction amount: " + nb.transValue);
+			return false;
+		}
+		if (this.#REF_SENDERS.has(nb.transType)) {
+			if (!nb.blockRef || !nb.signRef) {
+				this.errorMessage(nb.transType + " block has no reference key, so it could never be received.");
+				return false;
+			}
+			if (parent && nb.blockRef === parent.blockRef) {
+				this.errorMessage(nb.transType + " block reuses its parent's reference key.");
+				return false;
+			}
 		}
 
-		if (details.transType && note.transType != details.transType) {
-			note.transType = details.transType;
+		nb.noteValue  = this.#n(ctx.startNoteValue);     // balance BEFORE this block (A6)
+		nb.noteType   = note.noteType;
+		nb.creditType = note.creditType;
+		nb.version    = this.#version;
+		nb.hashScheme = 2;
+		nb.transTime  = this.currentTime();
+		if (ctx.settles && ctx.settles.length) nb.settles = ctx.settles.slice();
+		if (!nb.noteServer) nb.noteServer = note.noteServer || this.#default_scriptbill_server;
+		if (note.supabaseUrl && note.supabaseKey) nb.noteServer = `${note.supabaseUrl} - ${note.supabaseKey}`;
+		if (details.note) nb.transNote = String(details.note);
+
+		// market note fallback (needed before exchange IDs)
+		if (!nb.exchangeNote || !nb.exchangeNote.exchangeID) {
+			if (currentNote && currentNote.exchangeID && currentNote.noteType === note.noteType) {
+				nb.exchangeNote = this.#txClone(currentNote);
+			} else if (this.l[note.noteType + "ExchangeNote"]) {
+				try { nb.exchangeNote = JSON.parse(this.l[note.noteType + "ExchangeNote"]); } catch (_) {}
+			}
 		}
-		if (newBlock.noteType != note.noteType) newBlock.noteType = note.noteType;
-		if (!newBlock.creditType || newBlock.creditType != note.creditType) {
-			newBlock.creditType = note.creditType;
-		}
 
-		if (this.#note.supabaseUrl && this.#note.supabaseKey) {
-			newBlock.noteServer = `${this.#note.supabaseUrl} - ${this.#note.supabaseKey}`;
-		}
+		// ── B. salts ──
+		if (typeof note.noteSalt !== "string" || note.noteSalt.length !== 256) note.noteSalt = this.#txRandom(192);
+		if (!note.noteFormular || String(note.noteFormular).length !== 32) note.noteFormular = this.generateRandomNumberAsString(32);
+		const salt = note.noteSalt, formular = note.noteFormular;
+		const pSalt = parent ? (parent.transSalt ?? null) : null;
+		const pForm = parent ? (parent.transFormular ?? null) : null;
+		nb.transSalt = salt; nb.transFormular = formular;
+		nb.lastSalt = pSalt ?? ""; nb.lastFormular = pForm ?? "";
+		nb.defaultKey = this.#odogwu;
 
-		newBlock.version   = this.#version;
-		newBlock.transTime = this.currentTime();
+		const realNote = this.#txClone(note);
+		delete realNote.noteSign; delete realNote.noteHash; delete realNote.transHash;
+		const formerHash  = await this.#saltedHash(this.#canon(realNote), pSalt, pForm);
+		const formerHashB = parent ? await this.#saltedHash(this.#canon(this.#txHashView(parent)), pSalt, pForm) : "";
 
-		note.transType = newBlock.transType;
-		note.transTime = newBlock.transTime;
+		// ── C. IDs (A1, A2) ──
+		const secret = note.noteSecret;
+		if (!secret) { this.errorMessage("This note has no secret, so it cannot sign a block."); return false; }
 
-		if (newBlock.transType == "UPDATE") newBlock.transValue = 0;
-
-		if (!newBlock.signRef) newBlock.signRef = await this.generateKey(20);
-
-		// ─────────────────────────────────────────────────────────────────
-		// (B) SALT / FORMULAR ASSIGNMENT.
-		//     transSalt/transFormular → this block's pair.
-		//     lastSalt/lastFormular   → parent block's pair ("" on CREATE).
-		// ─────────────────────────────────────────────────────────────────
-		newBlock.transSalt     = note.noteSalt;
-		newBlock.transFormular = note.noteFormular;
-
-		if (formerBlock && formerBlock.blockID) {
-			newBlock.lastSalt     = formerBlock.transSalt     ?? "";
-			newBlock.lastFormular = formerBlock.transFormular ?? "";
+		if (parent) {
+			const anchor = ctx.viaSplit ? parent.splitID : parent.blockID;
+			nb.blockID       = await this.#chainNextID(secret, anchor);
+			nb.formerBlockID = await this.#saltedHash(anchor, salt, formular);
+			if (ctx.viaSplit) nb.splitOf = parent.blockID;
 		} else {
-			newBlock.lastSalt     = "";
-			newBlock.lastFormular = "";
+			nb.blockID       = await this.#chainNextID(secret, "genesis|" + this.#txRandom(24));
+			nb.formerBlockID = "";
+		}
+		nb.nextBlockID = await this.#saltedHash(await this.#chainNextID(secret, nb.blockID), salt, formular);
+		note.blockID   = nb.blockID;
+		nb.chainTag    = await this.#chainTag(secret);
+
+		const walletKey = "wallet|" + note.walletID;
+		const wTip = await this.#advanceTip("walletHASH", walletKey,
+			parent && parent.walletHASH ? parent.walletHASH : "genesis|" + note.walletID);
+		if (wTip) {
+			nb.walletHASH       = wTip.id;
+			nb.formerWalletHASH = await this.#saltedHash(wTip.prev, salt, formular);
+			nb.nextWalletHASH   = await this.#saltedHash(await this.#chainNextID(walletKey, wTip.id), salt, formular);
 		}
 
-		newBlock.defaultKey = this.#odogwu;
-
-		const salt         = newBlock.transSalt;
-		const formular     = newBlock.transFormular;
-		const parentSalt     = newBlock.lastSalt;
-		const parentFormular = newBlock.lastFormular;
-
-		// ─────────────────────────────────────────────────────────────────
-		// (C) formerHash / formerHashB.
-		//     Computed with the PARENT's salt/formular, because the verifier
-		//     reproduces them from the parent block's stored transSalt pair.
-		// ─────────────────────────────────────────────────────────────────
-		// Note hash (pre-rotation, no sign/hash fields).
-		{
-			const realNote = JSON.parse(JSON.stringify(note));
-			delete realNote.noteSign;
-			delete realNote.noteHash;
-			delete realNote.transHash;
-			let formerHash = await this.hashed(JSON.stringify(realNote), parentSalt, parentFormular);
-			if (this.#noteHASH && this.#noteHASH !== formerHash) formerHash = this.#noteHASH;
-			ctx.formerHash = formerHash;
+		if (nb.exchangeNote && nb.exchangeNote.exchangeKey && nb.exchangeNote.exchangeID) {
+			const t = await this.#advanceMarketTip("exchangeNote", "exBlockID", nb.exchangeNote);
+			if (t) {
+				nb.exFormerBlockID = t.prev;
+				nb.exBlockID       = t.id;
+				nb.exNextBlockID   = await this.#chainNextID(nb.exchangeNote.exchangeKey, t.id);
+			}
+		}
+		if (nb.productID && nb.productNote && nb.productNote.exchangeKey && nb.productNote.exchangeID) {
+			const t = await this.#advanceMarketTip("productNote", "productBlockID", nb.productNote);
+			if (t) {
+				nb.productFormerBlockID = t.prev;
+				nb.productBlockID       = t.id;
+				nb.productNextBlockID   = await this.#chainNextID(nb.productNote.exchangeKey, t.id);
+			}
 		}
 
-		// Former block hash (defaultBlock-shaped only).
-		{
-			const formerBlockCopy = JSON.parse(JSON.stringify(formerBlock || {}));
-			[
-				"exchangeNote", "data", "productNote",
-				"exBlockID", "exFormerBlockID", "exNextBlockID",
-				"productBlockID", "productFormerBlockID", "productNextBlockID",
-				"transHash", "blockHash", "blockSign", "witnesses", "noteSign",
-			].forEach((k) => delete formerBlockCopy[k]);
-			const KEYS = Object.keys(this.defaultBlock);
-			for (const k in formerBlockCopy) if (!KEYS.includes(k)) delete formerBlockCopy[k];
-			ctx.formerHashB = await this.hashed(JSON.stringify(formerBlockCopy), parentSalt, parentFormular);
+		// ── D. handler hooks ──
+		if (nb.__fixBudgetItems && nb.agreement && Array.isArray(nb.agreement.budgetItems)) {
+			nb.agreement.budgetItems[nb.__fixBudgetItems.budgetIndexInItems] = nb.blockID;
 		}
-
-		const formerHash  = ctx.formerHash;
-		const formerHashB = ctx.formerHashB;
-
-		// ─────────────────────────────────────────────────────────────────
-		// (D) Block-ID computation.
-		//     All IDs salted with THIS block's pair.
-		// ─────────────────────────────────────────────────────────────────
-		if (formerBlock && formerBlock.blockID) {
-			// ── UPDATE chain. ──
-			const trivKey = await this.hashed(note.walletID, salt, formular);
-			const walletBlock = await this.getCurrentWalletBlock(newBlock);
-
-			
-			this.#isWalletHASH 		= true;
-			newBlock.walletHASH       = await this.calculateNextBlockID(note, walletBlock.walletHASH, 1, true);
-			newBlock.formerWalletHASH = await this.hashed( await this.calculateFormerBlockID(note, newBlock.walletHASH), salt, formular);
-			this.#isWalletHASH			= false;
-			newBlock.nextWalletHASH   = await this.hashed(
-				await this.calculateNextBlockID(note, newBlock.walletHASH, 1, true),
-				salt, formular
-			);
-
-			if (!this.autoExecute) {
-				newBlock.formerBlockID = await this.hashed(formerBlock.blockID, salt, formular);
-				if (formerBlock.nextBlockID != "AUTOEXECUTE") {
-					if (!formerBlock.splitID || note.blockID != formerBlock.splitID) {
-						newBlock.blockID     = await this.calculateNextBlockID(note, formerBlock.blockID);
-						newBlock.nextBlockID = await this.hashed(
-							await this.calculateNextBlockID(note, formerBlock.blockID),
-							salt, formular
-						);
-					} else {
-						newBlock.formerBlockID = await this.hashed(formerBlock.splitID, salt, formular);
-						newBlock.blockID       = await this.calculateNextBlockID(note, formerBlock.splitID);
-						newBlock.nextBlockID   = await this.hashed(
-							await this.calculateNextBlockID(note, newBlock.blockID),
-							salt, formular
-						);
-					}
-				} else {
-					this.sit = "Calculating for " + details.transType;
-					newBlock.blockID      = await this.calculateNextBlockID(note, formerBlock.blockID);
-					newBlock.nextBlockID  = await this.hashed(
-						await this.calculateNextBlockID(note, newBlock.blockID),
-						salt, formular
-					);
-				}
-			} else {
-				newBlock.blockID       = await this.calculateNextBlockID(note, details.blockID);
-				newBlock.formerBlockID = await this.hashed(details.blockID, salt, formular);
-				newBlock.nextBlockID   = "AUTOEXECUTE";
-			}
-
-			// Exchange block IDs.
-			this.exchangeBlocks = null;
-			const currentBlock = await this.getCurrentExchangeBlock(newBlock);
-			this.#isExchangeID		 = true;
-			newBlock.exBlockID       = await this.calculateNextBlockID(currentBlock.exchangeNote, currentBlock.exBlockID);
-			newBlock.exFormerBlockID = await this.calculateFormerBlockID( currentBlock.exchangeNote, newBlock.exBlockID);
-			this.#isExchangeID		 = false;
-			newBlock.exNextBlockID   = await this.calculateNextBlockID(currentBlock.exchangeNote, newBlock.exBlockID);
-
-			// Rank code.
-			let rankStore;
-			const trivKey2 = await this.hashed(note.walletID, salt, formular);
-			if (this.l[trivKey2]) {
-				rankStore = JSON.parse(this.isJsonable(this.l[trivKey2]) ? this.l[trivKey2] : "{}");
-			} else {
-				rankStore = { value: note.noteValue, loanValue: 0 };
-				rankStore[note.noteAddress] = { value: note.noteValue };
-			}
-			if (typeof rankStore.loanValue != "number") rankStore.loanValue = 0;
-			if (typeof rankStore.value     != "number") rankStore.value     = 0;
-
-			const rankCodes = Object.keys(this.#scriptbillRanks);
-			let rank  = rankCodes[0];
-			let value = parseFloat(note.noteValue);
-
-			if (rankStore) {
-				value = rankStore.value ? rankStore.value : value;
-				if (!rankStore[note.noteAddress]) rankStore[note.noteAddress] = {};
-				if (rankStore[note.noteAddress].value && rankStore[note.noteAddress].value < note.noteValue) {
-					value += (note.noteValue - rankStore[note.noteAddress].value);
-					rankStore[note.noteAddress].value = note.noteValue;
-					rankStore.value = value;
-				} else if (rankStore[note.noteAddress].value && rankStore[note.noteAddress].value > note.noteValue) {
-					value -= (rankStore[note.noteAddress].value - note.noteValue);
-					rankStore[note.noteAddress].value = note.noteValue;
-					rankStore.value = value;
-				} else if (!rankStore[note.noteAddress].value) {
-					rankStore[note.noteAddress].value = note.noteValue;
-					if (rankStore.value) {
-						rankStore.value += parseFloat(note.noteValue);
-						value = rankStore.value;
-					}
-				}
-			}
-			if (!rankStore.value) {
-				rankStore.value = note.noteValue;
-				value = rankStore.value;
-			}
-
-			if (rankStore.loanValue && parseFloat(rankStore.loanValue) != parseFloat(note.loanValue)) {
-				note.loanValue = rankStore.loanValue;
-			} else if (!rankStore.loanValue && note.loanValue) {
-				rankStore.loanValue = note.loanValue;
-			}
-			if (this.block && this.block.loanValue && this.block.loanValue < rankStore.loanValue) {
-				rankStore.loanValue = this.block.loanValue;
-			}
-
-			value = parseFloat(value) - parseFloat(rankStore.loanValue);
-			if (( note.noteType.length - note.noteType.lastIndexOf("SBCRD")) != 5) {
-				const ex = await this.getExchangeValue("SBCRD", note.noteType);
-				value = value / ex[0];
-			}
-			if (this.#scriptbillRanks[rank].max < value) {
-				const index = rankCodes.indexOf(rank);
-				for (let rnk = index; rnk < rankCodes.length; rnk++) {
-					rank = rankCodes[rnk];
-					if (this.#scriptbillRanks[rank].max > value) break;
-				}
-			}
-
-			newBlock.rankCode = this.encrypt(rank, note.walletRank);
-			rankStore.rank = rank;
-			rankStore.rankCode = rank;
-			this.l[trivKey2] = JSON.stringify(rankStore);
-
-		} else {
-			// ── CREATE chain. ──
-			// Salt/formular guaranteed non-empty by #txHandleCreate.
-			this.seed = await this.hashed(this.currentTime(), salt, formular);
-
-			newBlock.formerBlockID = "";
-			newBlock.blockID       = await this.calculateNextBlockID(note, this.seed);
-			newBlock.nextBlockID   = await this.hashed(
-				await this.calculateNextBlockID(note, newBlock.blockID),
-				salt, formular
-			);
-
-			
-			this.#isWalletHASH			= true;
-			newBlock.walletHASH       = await this.calculateNextBlockID(note, note.walletID, 1, true);
-			let checkWallet 		= await this.calculateFormerBlockID(note, newBlock.walletHASH, 1, true );
-			newBlock.formerWalletHASH = await this.hashed(checkWallet, salt, formular);
-			this.#isWalletHASH			= false;
-			newBlock.nextWalletHASH   = await this.hashed(
-				await this.calculateNextBlockID(note, newBlock.walletHASH, 1, true),
-				salt, formular
-			);
+		if (nb.__fixAgreementRecieverID && nb.agreement && nb.agreement.agreeID === nb.__fixAgreementRecieverID.agreeID) {
+			nb.agreement.recieverID = nb.blockID;
 		}
-
-		note.blockID = newBlock.blockID;
-
-		// ─────────────────────────────────────────────────────────────────
-		// (E) PRODUCT-BLOCK IDs.
-		// ─────────────────────────────────────────────────────────────────
-		if (
-			(newBlock.productID && newBlock.productNote && newBlock.productNote.exchangeID) ||
-			this.#productBlock
-		) {
-			if (!this.#productBlock) this.#productBlock = JSON.parse(JSON.stringify(newBlock));
-			this.#productBlock = await this.getCurrentProductBlock("", this.#productBlock);
-
-			this.#isProductID 			 = true;
-			newBlock.productBlockID       = await this.calculateNextBlockID(this.#productBlock.productNote, this.#productBlock.productBlockID);
-			newBlock.productFormerBlockID = await this.calculateFormerBlockID(this.#productBlock.productNote, newBlock.productBlockID );
-			this.#isProductID				= false;
-			newBlock.productNextBlockID   = await this.calculateNextBlockID(this.#productBlock.productNote, newBlock.productBlockID);
+		for (const id of [].concat(nb.__selfAgreement || [])) {
+			if (id) nb.agreements[id] = nb.blockID;
 		}
-
-		// ─────────────────────────────────────────────────────────────────
-		// (F) POST-COMPUTE HOOKS (budgetItems fixup, __postSign, recieverID).
-		// ─────────────────────────────────────────────────────────────────
-		if (newBlock.__fixBudgetItems) {
-			const idx = newBlock.__fixBudgetItems.budgetIndexInItems;
-			if (newBlock.agreement && Array.isArray(newBlock.agreement.budgetItems)) {
-				newBlock.agreement.budgetItems[idx] = newBlock.blockID;
+		if (nb.__splitFor && nb.splitID) {
+			nb.nextSplitID = await this.#saltedHash(await this.#chainNextID(nb.__splitFor.secret, nb.splitID), salt, formular);
+		}
+		if (nb.__postSign) {
+			for (const op of [].concat(nb.__postSign)) {
+				const input = op.text === "__blockID" ? nb.blockID : op.text;
+				const parts = op.field.split(".");
+				let target = nb;
+				for (let i = 0; i < parts.length - 1; i++) target = target[parts[i]] = target[parts[i]] || {};
+				target[parts[parts.length - 1]] = op.isSetter ? input : await this.Sign(op.key, input);
 			}
-			delete newBlock.__fixBudgetItems;
 		}
-		if (newBlock.__postSign) {
-			const ops = Array.isArray(newBlock.__postSign) ? newBlock.__postSign : [newBlock.__postSign];
-			for (const op of ops) {
-				const { field, key, text, isSetter } = op;
-				const signInput = text === "__blockID" ? newBlock.blockID : text;
-				const parts  = field.split(".");
-				let   target = newBlock;
-				for (let i = 0; i < parts.length - 1; i++) target = target[parts[i]];
-				if (isSetter) target[parts[parts.length - 1]] = signInput;
-				else          target[parts[parts.length - 1]] = await this.Sign(key, signInput);
-			}
-			delete newBlock.__postSign;
+		if (note.referee) {
+			try {
+				const acct = (await this.getAccountData()) || {};
+				nb.referer = await this.encrypt(JSON.stringify({ loanValue: this.#n(acct.loanValue) }), note.referee);
+			} catch (_) {}
 		}
-		if (newBlock.__fixAgreementRecieverID) {
-			const { agreeID } = newBlock.__fixAgreementRecieverID;
-			if (newBlock.agreement && newBlock.agreement.agreeID === agreeID) {
-				newBlock.agreement.recieverID = newBlock.blockID;
-			}
-			delete newBlock.__fixAgreementRecieverID;
-		}
-		
-		if( newBlock.__privateKey && note.referer ){
-			let accountData = await this.getAccountData();
-			let obj 		= {
-				loanValue	: accountData.loanValue,
-				privateKey 	: newBlock.__privateKey,
-			};
-			newBlock.referer = this.encrypt( JSON.stringify( obj ), note.referer );
-			delete newBlock.__privateKey;
-		}
+		for (const k of Object.keys(nb)) if (k.startsWith("__")) delete nb[k];
 
-		// ─────────────────────────────────────────────────────────────────
-		// (G) Signing section: noteSign, blockKey rotation, LOAN, walletSign,
-		//     expiry, noteType reconciliation, transNote, scriptSign.
-		// ─────────────────────────────────────────────────────────────────
-		let signTxt = newBlock.blockID;
-		let signKey = this.#isExchangeMarketMining ? currentNote.blockKey : note.blockKey;
-		newBlock.noteSign = await this.Sign(signKey, signTxt);
-
+		// ── E. rank and signatures ──
+		try { nb.rankCode = await this.#txRankCode(note); } catch (_) {}
+		const signKey = this.#isExchangeMarketMining && currentNote && currentNote.blockKey ? currentNote.blockKey : note.blockKey;
+		nb.noteSign   = signKey ? await this.Sign(signKey, nb.blockID) : "";
 		note.blockKey = await this.generateKey(30, true, true);
-		let id = await this.generateKey(10);
-		await this.setPrivateKey(note.blockKey, id);
-		newBlock.blockKey = await this.getPublicKey(id, true);
-
-		if (newBlock.tranType == "LOAN") {
-			newBlock.agreement.recieverSign = await this.Sign(note.blockKey, newBlock.blockID);
-			newBlock.agreement.recieverID   = signTxt;
-			newBlock.agreement.recieverKey  = newBlock.blockKey;
-			newBlock.agreements[newBlock.agreement.agreeID] = newBlock.blockID;
+		nb.blockKey   = await this.#publicKeyOf(note.blockKey);
+		nb.walletSign = await this.Sign(note.blockKey, note.walletID);
+		if (nb.transType !== "PRODUCTSUB" && nb.transType !== "CREATEBUDGET") {
+			nb.expiry = parseInt(this.currentTime()) + parseInt(this.calculateTime("2 weeks"));
 		}
-
-		signTxt = note.walletID;
-		signKey = note.blockKey;
-		newBlock.walletSign = await this.Sign(signKey, signTxt);
-
-		if (newBlock.transType != "PRODUCTSUB") {
-			newBlock.expiry = parseInt(this.currentTime()) + parseInt(this.calculateTime("2 weeks"));
-		}
-
-		if (newBlock.noteType != note.noteType) {
-			newBlock.noteType = note.noteType;
-			if (newBlock.exchangeNote && newBlock.exchangeNote.noteType != note.noteType) {
-				newBlock.exchangeNote.noteType = note.noteType;
-			}
-		}
-
-		if (details.note) newBlock.transNote = details.note;
-		else if (newBlock.transNote) newBlock.transNote = "";
-
 		if (this.scriptKey) {
-			const id2 = await this.generateKey(10);
-			await this.setPrivateKey(this.scriptKey, id2);
-			newBlock.scriptSign = await this.Sign(this.scriptKey, newBlock.blockID);
-			newBlock.scriptKey  = await this.getPublicKey(id2, true);
+			nb.scriptSign = await this.Sign(this.scriptKey, nb.blockID);
+			nb.scriptKey  = await this.#publicKeyOf(this.scriptKey);
 		}
 
-		// ─────────────────────────────────────────────────────────────────
-		// (H) Agreement hashes.
-		// ─────────────────────────────────────────────────────────────────
-		newBlock.lastAgreeHash = ctx.formerAgreeHash ?? "";
-		{
-			const s = JSON.stringify(newBlock.agreements);
-			const agreeHASH = await this.hashed(s, salt, formular);
-			newBlock.agreeHash = agreeHASH.slice(0, 6) + agreeHASH.slice(agreeHASH.length - 7);
-		}
+		// ── F. agreement and history hashes ──
+		nb.lastAgreeHash = await this.#saltedHash(this.#canon(parent ? parent.agreements || {} : {}), salt, formular);
+		const ah = await this.#saltedHash(this.#canon(nb.agreements || {}), salt, formular);
+		nb.agreeHash     = ah.slice(0, 6) + ah.slice(-7);
+		nb.totalHASH     = await this.#saltedHash(formerHashB + (parent ? parent.totalHASH || "" : ""), pSalt, pForm);
+		nb.realHash      = await this.#saltedHash(formerHash + (parent ? parent.realHash || "" : ""), pSalt, pForm);
+		nb.lastBlockHash = formerHashB.slice(Math.round(formerHashB.length / 2));
+		nb.lastNoteHash  = formerHash.slice(Math.round(formerHash.length / 2));
 
-		if (!newBlock.totalHASH) newBlock.totalHASH = "";
-		{
-			const s = (formerHashB ?? "") + newBlock.totalHASH;
-			newBlock.totalHASH = await this.hashed(s, parentSalt, parentFormular);
-		}
-		if (!newBlock.realHash) newBlock.realHash = "";
-		{
-			const s = (formerHash ?? "") + newBlock.realHash;
-			newBlock.realHash = await this.hashed(s, parentSalt, parentFormular);
-		}
-		newBlock.lastBlockHash = (formerHashB ?? "").slice(Math.round((formerHashB ?? "").length / 2));
-		newBlock.lastNoteHash  = (formerHash  ?? "").slice(Math.round((formerHash  ?? "").length / 2));
+		// ── G. public market notes ──
+		nb.isExchangeMarketMining = (this.#isExchangeMarketMining || this.#isExchangeDeposit) ? 1 : 0;
+		if (nb.exchangeNote)    nb.exchangeNote    = await this.#toPublicMarketNote(nb.exchangeNote);
+		if (nb.productNote)     nb.productNote     = await this.#toPublicMarketNote(nb.productNote);
+		if (nb.buyExchangeNote) nb.buyExchangeNote = await this.#toPublicMarketNote(nb.buyExchangeNote);
+		if (!nb.budgetID && nb.exchangeNote && nb.exchangeNote.budgetID) nb.budgetID = nb.exchangeNote.budgetID;
 
-		// ─────────────────────────────────────────────────────────────────
-		// (I) Exchange-note reconciliation.
-		// ─────────────────────────────────────────────────────────────────
-		if (this.#isExchangeMarketMining) {
-			currentNote = JSON.parse(JSON.stringify(note));
-			currentNote.blockKey = note.blockKey;
-			currentNote.blockID  = newBlock.blockID;
-		}
-		if (this.#fiatCurrencies[note.noteType.slice(0, note.noteType.lastIndexOf("CRD"))] && !this.#isQuotedNote) {
-			const motherKeys = await this.#generateMotherKeys();
-			if (currentNote.noteSecret != motherKeys.noteAddresses[newBlock.noteType]) {
-				currentNote.noteSecret = motherKeys.noteAddresses[newBlock.noteType];
-				const id3 = await this.generateKey(10);
-				await this.setPrivateKey(currentNote.noteSecret, id3);
-				currentNote.noteAddress = await this.getPublicKey(id3);
-				if (newBlock.exchangeNote.exchangeID != currentNote.noteAddress) {
-					newBlock.exchangeNote.exchangeID  = currentNote.noteAddress;
-					newBlock.exchangeNote.exchangeKey = currentNote.noteSecret;
-				}
-				if (!currentNote.withdrawAccount || Object.keys(currentNote.withdrawAccount).length < 1) {
-					currentNote.withdrawAccount = {
-						accountType: "BTC",
-						accountDetails: await this.getScriptbankAccounts(),
-					};
-				}
-			}
-			if (currentNote.noteType != newBlock.noteType) currentNote.noteType = newBlock.noteType;
+		// ── H. the only place note.noteValue changes (A8) ──
+		note.noteValue = this.#n(ctx.startNoteValue) + this.#valueEffect(nb) * nb.transValue;
+		note.transType = nb.transType;
+		note.transTime = nb.transTime;
 
-			const noteAdd = currentNote.noteAddress;
-			const secret  = currentNote.noteSecret;
-			delete currentNote.noteAddress;
-			delete currentNote.noteSecret;
-			newBlock.exchangeNote = JSON.parse(JSON.stringify(currentNote));
-			newBlock.exchangeNote.exchangeID  = noteAdd;
-			newBlock.exchangeNote.exchangeKey = secret;
-			currentNote.noteAddress = noteAdd;
-			currentNote.noteSecret  = secret;
-		}
-		if (currentNote && currentNote.exchangeID && currentNote.noteType == note.noteType &&
-			!this.#isQuotedNote && !newBlock.exchangeNote) {
-			newBlock.exchangeNote = JSON.parse(JSON.stringify(currentNote));
-		}
-		if (!newBlock.exchangeNote || !newBlock.exchangeNote.exchangeKey) {
-			if (newBlock.noteType && this.l[newBlock.noteType + "ExchangeNote"]) {
-				newBlock.exchangeNote = JSON.parse(this.l[newBlock.noteType + "ExchangeNote"]);
-			}
-		}
-
-		if (this.#isExchangeMarketMining || this.#isExchangeDeposit) newBlock.isExchangeMarketMining = 1;
-		else newBlock.isExchangeMarketMining = 0;
-
-		// ─────────────────────────────────────────────────────────────────
-		// (J) Hash the note and block.
-		//     noteHash / transHash / blockHash / blockSign / noteSign all use
-		//     THIS block's salt/formular.
-		// ─────────────────────────────────────────────────────────────────
-		delete note.noteHash;
-		delete note.transHash;
-		delete note.noteSign;
-
-		const bleckID = note.blockID;
-		if (newBlock.transType == "UPDATE" && newBlock.transValue > 0) newBlock.transValue = 0;
-
-		const noteHash = await this.hashed(JSON.stringify(note), salt, formular);
+		// ── I. hashes that bind content to the signature ──
+		delete note.noteHash; delete note.transHash; delete note.noteSign;
+		const noteHash = await this.#saltedHash(this.#canon(note), salt, formular);
 		this.#noteHASH = noteHash;
-		newBlock.noteHash = noteHash.slice(0, noteHash.length / 2);
+		nb.noteHash = noteHash.slice(0, noteHash.length / 2);
 
-		// Gas (uses this.newBlock as its fallback, so set it before charging).
-		this.newBlock = JSON.parse(JSON.stringify(newBlock));
-		newBlock = await this.chargeGasFee(newBlock);
+		this.newBlock = this.#txClone(nb);
+		nb = await this.chargeGasFee(nb);
 
-		// BLOCK snapshot for #txCommit / #profitSharing.
-		const BLOCK = JSON.parse(JSON.stringify(newBlock));
-		ctx.BLOCK = BLOCK;
+		ctx.BLOCK = this.#txHashView(nb);
+		const full = await this.#saltedHash(this.#canon(ctx.BLOCK), salt, formular);
+		nb.transHash   = full.slice(0, full.length / 2);
+		note.transHash = full.slice(full.length / 2);
+		nb.blockHash   = await this.#saltedHash(full, salt, formular);
+		nb.blockSign   = await this.Sign(note.blockKey, nb.blockHash);
+		note.noteHash  = noteHash.slice(noteHash.length / 2);
+		note.noteSign  = await this.Sign(note.blockKey, await this.#rawHash(noteHash));
 
-		note.blockID = bleckID;
-
-		// FIX: rotate the note's salt/formular AFTER the block's hashes are
-		// sealed. The CREATE block carries S₀; the next block will carry S₁.
-		note.noteSalt     = await this.generateKey(256);
+		note.noteSalt     = this.#txRandom(192);                 // rotate after sealing
 		note.noteFormular = this.generateRandomNumberAsString(32);
 
-		// Strip fields the trans-hash contract excludes.
-		delete BLOCK.exchangeNote;
-		delete BLOCK.data;
-		delete BLOCK.productNote;
-		delete BLOCK.exBlockID;
-		delete BLOCK.exFormerBlockID;
-		delete BLOCK.exNextBlockID;
-		delete BLOCK.productBlockID;
-		delete BLOCK.productFormerBlockID;
-		delete BLOCK.productNextBlockID;
-		delete BLOCK.transHash;
-		delete BLOCK.blockHash;
-		delete BLOCK.blockSign;
-		delete BLOCK.witnesses;
-		delete BLOCK.blockHash;
-		delete BLOCK.noteSign;
-
-		const KEYS = Object.keys(this.defaultBlock);
-		for (const blockID in BLOCK) if (!KEYS.includes(blockID)) delete BLOCK[blockID];
-
-		const transHash = await this.hashed(JSON.stringify(BLOCK), salt, formular);
-		newBlock.transHash = transHash.slice(0, transHash.length / 2);
-		note.transHash     = transHash.slice(transHash.length / 2);
-		newBlock.blockHash = await this.hashed(transHash, salt, formular);
-
-		newBlock.blockSign = await this.Sign(note.blockKey, newBlock.blockHash);
-		note.noteHash = noteHash.slice(noteHash.length / 2);
-		note.noteSign = await this.Sign(note.blockKey, await this.hashed(noteHash, salt, formular));
-
-		// ─────────────────────────────────────────────────────────────────
-		// (K) Quoted-note download (QUOTESTOCK / QUOTEBOND).
-		// ─────────────────────────────────────────────────────────────────
+		// ── J. quoted child note (QUOTESTOCK / QUOTEBOND) ──
 		if (this.#isQuotedNote && this.#quoteCurrentNote) {
-			const quoted = this.#quoteCurrentNote;
-			quoted.transTime = note.transTime;
-			quoted.noteHash  = note.noteHash;
-			quoted.blockKey  = note.blockKey;
-			quoted.blockHash = note.blockHash;
-
+			const child = this.#quoteCurrentNote;
+			child.blockID   = nb.splitID;
+			child.transTime = nb.transTime;
 			if (!this.#password) this.#password = await this.#getPassword();
-			const pass        = await this.hashed(this.#password);
-			const quotedStr   = JSON.stringify(quoted);
-			this.noteEncrypt  = this.encrypt(quotedStr, pass);
-			const noteEncrypt = await this.binarilize();
-			this.download(noteEncrypt, quoted.noteAddress.toString() + ".script", "text/plain");
-
-			this.#currentNote = JSON.parse(JSON.stringify(newBlock.exchangeNote));
+			const pass = await this.#rawHash(this.#password);
+			this.noteEncrypt = await this.encrypt(JSON.stringify(child), pass);
+			this.download(await this.binarilize(),
+				String(child.noteAddress).replace(/[^A-Za-z0-9]/g, "").slice(0, 40) + ".script", "text/plain");
 			this.#isQuotedNote = false;
 			this.#quoteCurrentNote = null;
 		}
 
-		// ─────────────────────────────────────────────────────────────────
-		// (L) Legacy exchange-note receive fixup.
-		// ─────────────────────────────────────────────────────────────────
-		if (
-			this.#isExchangeMarketMining && newBlock.exchangeNote &&
-			newBlock.exchangeNote.exchangeID == note.noteAddress &&
-			newBlock.exchangeNote.noteType == note.noteType &&
-			this.#transRecieve.includes(details.transType)
-		) {
-			newBlock.exchangeNote = JSON.parse(JSON.stringify(note));
-			newBlock.exchangeNote.noteValue      = parseFloat(newBlock.exchangeNote.noteValue);
-			newBlock.exchangeNote.noteValue     -= parseFloat(newBlock.transValue);
-			newBlock.exchangeNote.exchangeValue  = parseFloat(newBlock.exchangeNote.exchangeValue);
-			newBlock.exchangeNote.exchangeValue -= parseFloat(newBlock.transValue);
-			delete newBlock.exchangeNote.noteAddress;
-			delete newBlock.exchangeNote.noteSecret;
-		}
-
-		// ─────────────────────────────────────────────────────────────────
-		// (M) Commit visible state back onto this.*
-		// ─────────────────────────────────────────────────────────────────
-		this.successMessage("Transaction Created. Checking Trans Type: " + newBlock.transType);
-		this.response      = JSON.parse(JSON.stringify(newBlock));
-		this.#note         = JSON.parse(JSON.stringify(note));
-		this.#currentNote  = JSON.parse(JSON.stringify(currentNote));
-
-		if (note.blockID == newBlock.blockID) {
-			this.l.currentBlock = JSON.stringify(newBlock);
-		}
-
-		return newBlock;
+		// ── K. publish state ──
+		this.successMessage("Transaction created: " + nb.transType);
+		this.response = this.#txClone(nb);
+		this.#note = this.#txClone(note);
+		if (currentNote) this.#currentNote = this.#txClone(currentNote);
+		this.l[note.noteAddress + "_current_block"] = JSON.stringify(nb);
+		return nb;
 	}
+
 	// ──────────────────────────────────────────────────────────────────────────
 	// #txFingerprintHarness — legacy vs migrated, same inputs, byte-for-byte.
 	//
@@ -34069,48 +33141,18 @@ static Base64 = {
 	}
 	
 	static async #txGenerate(details, note, response) {
-		// ── 1. Prepare the context (same object graph throughout) ──
 		const ctx = await this.#txPrepare(details, note, response);
 		if (!ctx) return false;
 
-		// ── 2. Compute former-block hashes (identical to legacy preamble) ──
-		const realNote = JSON.parse(JSON.stringify(ctx.note));
-		delete realNote.noteSign;
-		delete realNote.noteHash;
-		delete realNote.transHash;
-		let formerHash = await this.hashed(JSON.stringify(realNote));
-		if (this.#noteHASH && this.#noteHASH !== formerHash) formerHash = this.#noteHASH;
-
-		const formerBlockCopy = JSON.parse(JSON.stringify(ctx.formerBlock || {}));
-		[
-			"exchangeNote","data","productNote","exBlockID","exFormerBlockID","exNextBlockID",
-			"productBlockID","productFormerBlockID","productNextBlockID",
-			"transHash","blockHash","blockSign","witnesses","noteSign",
-		].forEach((k) => delete formerBlockCopy[k]);
-		const KEYS = Object.keys(this.defaultBlock);
-		for (const k in formerBlockCopy) if (!KEYS.includes(k)) delete formerBlockCopy[k];
-		const formerHashB = await this.hashed(JSON.stringify(formerBlockCopy));
-
-		ctx.formerHash  = formerHash;
-		ctx.formerHashB = formerHashB;
-
-		// ── 3. Dispatch. Handler mutates ctx in place, returns {handled, block} ──
 		const result = await this.#txDispatch(ctx);
-		console.log(result);
 		if (!result || !result.handled) {
-			if (result && result.reason) this.successMessage("tx fallback: " + result.reason);
-			alert(250);
-			return this.#generateScriptbillTransactionBlockLegacy(details, note, response);
+			this.errorMessage("Transaction not created: " + ((result && result.reason) || "no handler"));
+			return false;
 		}
 
-		// ── 4. Finalize. Reads ctx.note / ctx.currentNote directly.
-		//         The handler's in-place mutations are already visible here
-		//         because ctx has never been rebound. ──
-		console.log("check result:", result );
 		const block = await this.#txFinalize(ctx, result.block);
 		if (!block) return false;
 
-		// ── 5. Commit. Persist + save note + optional follow-up. ──
 		return this.#txCommit(ctx, result, block);
 	}
 	
@@ -34143,11 +33185,11 @@ static Base64 = {
 
 		const id = await this.generateKey(10);
 		await this.setPrivateKey(this.#budgetSecret, id);
-		let budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id));
+		let budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 		let isBusiness = true;
 
 		if (!budgetBlock || !budgetBlock.agreement) {
-			budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id, true));
+			budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 			if (!budgetBlock || !budgetBlock.agreement) {
 				this.errorMessage("No Budget found associated with this item");
 				return { handled: false, reason: "ADDITEM:no-budget" };
@@ -34171,17 +33213,20 @@ static Base64 = {
 		building.transValue   = details.agreement.itemValue;
 		building.referenceID  = budget.item.itemID;
 		building.referenceKey = budget.budgetID;
+		building.budgetID = budget.budgetID;
+		const genesis = await this.#budgetGenesis(budget.budgetID);
+		const itemPayload = { budgetID: budget.budgetID, itemID: building.referenceID };
+		await this.#txAttachRef(building, itemPayload, note);
+		if (genesis && genesis.shareholderKey) building.recipient = await this.#sealFor(genesis.shareholderKey, itemPayload);
 
 		// Sign the budget block with the appropriate key.
-		const signKey = (isBusiness && note.budgetKey) ? note.budgetKey : this.#budgetSecret;
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(signKey, sid);
-		building.budgetKey  = await this.getPublicKey(sid, true);
-		building.__postSign = {
-			field: "budgetSign",
-			key: signKey,
-			text: "__blockID",
-		};
+		const signKey = this.#budgetSigningKey(note, budgetBlock.agreement);
+		if (!signKey) {
+			this.errorMessage("No budget signing key on this note for budget " + budgetBlock.agreement.budgetID);
+			return { handled: false, reason: "<TYPE>:no-sign-key" };
+		}
+		building.budgetKey  = await this.#publicKeyOf(signKey);
+		building.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
 
 		// The budgetItems array needs the *new* block ID, which isn't known until
 		// finalize. Mark it for the post-finalize fixup.
@@ -34206,7 +33251,7 @@ static Base64 = {
 
 		const id = await this.generateKey(10);
 		await this.setPrivateKey(this.#budgetSecret, id);
-		const budgetBlock = await this.getCurrentBudgetBlock(await this.getPublicKey(id));
+		const budgetBlock = await this.getCurrentBudgetBlock(await this.#publicKeyOf(this.#budgetSecret));
 
 		if (!budgetBlock || !budgetBlock.agreement) {
 			this.errorMessage("No Budget found to be updated");
@@ -34229,15 +33274,13 @@ static Base64 = {
 		building.transValue = 0;   // UPDATEBUDGET is a non-value transaction
 
 		// Sign the budget block with budgetKey (business) or #budgetSecret.
-		const signKey = note.budgetKey || this.#budgetSecret;
-		const sid = await this.generateKey(10);
-		await this.setPrivateKey(signKey, sid);
-		building.budgetKey  = await this.getPublicKey(sid, true);
-		building.__postSign = {
-			field: "budgetSign",
-			key: signKey,
-			text: "__blockID",
-		};
+		const signKey = this.#budgetSigningKey(note, budgetBlock.agreement);
+		if (!signKey) {
+			this.errorMessage("No budget signing key on this note for budget " + budgetBlock.agreement.budgetID);
+			return { handled: false, reason: "<TYPE>:no-sign-key" };
+		}
+		building.budgetKey  = await this.#publicKeyOf(signKey);
+		building.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
 
 		return { handled: true, block: building };
 	}
@@ -34248,193 +33291,153 @@ static Base64 = {
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleCreateBudget(ctx) {
 		const { note, details, formerBlock } = ctx;
+		const secret = this.#budgetSecret;
 
-		if (!this.#budgetSecret) {
+		if (!secret) {
 			this.errorMessage("Please re-try to generate your budget with a budget secret key.");
 			return { handled: false, reason: "CREATEBUDGET:no-secret" };
 		}
 
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType = "CREATEBUDGET";
-		building.agreement = JSON.parse(JSON.stringify(details.agreement));
-
-		const budgetType = details.agreement.budgetType;
-		const testType   = note.noteType.slice(0, note.noteType.lastIndexOf("CRD"));
-
-		let exchangeNote = null;
-		let productNote  = null;
-
-		// ── business ──
-		if (budgetType === "business") {
-			productNote = JSON.parse(JSON.stringify(this.defaultBlock.exchangeNote));
-			productNote.noteSecret = await this.generateKey(40, true);
-			let id = await this.generateKey(10);
-			await this.setPrivateKey(productNote.noteSecret, id);
-			productNote.noteAddress  = await this.getPublicKey(id);
-			productNote.exchangeID   = await this.getPublicKey(id);
-			productNote.exchangeKey  = await this.getPrivateKey(id);
-			productNote.noteType     = details.agreement.stockID;
-			productNote.creditType   = note.noteType;
-			productNote.rankPref     = "business";
-			productNote.walletID     = note.walletID;
-			productNote.stockID      = details.agreement.stockID;
-			productNote.stockValue   = 0;
-			productNote.bondValue    = 0;
-
-			id = await this.generateKey(10);
-			await this.setPrivateKey(this.#budgetSecret, id);
-			productNote.budgetID = await this.getPublicKey(id);
-			building.budgetID    = productNote.budgetID;
-			details.budgetID     = productNote.budgetID;
-			details.agreement.budgetID = productNote.budgetID;
-			building.productNote = productNote;
-
-			if (!note.budgetID) {
-				note.budgetID = this.#budgetSecret;
-			} else {
-				this.errorMessage(
-					"Can't create a new business from an existing business note. " +
-					"Use another note to create this business instead."
-				);
-				return { handled: false, reason: "CREATEBUDGET:business-exists" };
-			}
-
-			note.budgetKey = await this.generateKey(10, true, true);
-			id = await this.generateKey(10);
-			await this.setPrivateKey(note.budgetKey, id);
-			building.budgetKey  = await this.getPublicKey(id, true);
-			building.budgetSign = await this.Sign(note.budgetKey, building.blockID || "");
-			building.__postSign = {
-				field: "budgetSign",
-				key: note.budgetKey,
-				text: "__blockID",
-			};
+		const agreement = JSON.parse(JSON.stringify(details.agreement || {}));
+		const type = agreement.budgetType;
+		if (!["business", "governmental", "personal", "family"].includes(type)) {
+			return { handled: false, reason: "CREATEBUDGET:bad-type" };
 		}
-		// ── governmental ──
-		else if (budgetType === "governmental") {
-			if (!details.agreement.stockID ||
-				(details.agreement.stockID.length - details.agreement.stockID.lastIndexOf("CRD")) !== 3) {
-				this.errorMessage(
-					"Governmental Budget must have a properly configured stockID, with a CRD -prefix, " +
-					"Yours was formatted like this: " +
-					(details.agreement.stockID ? details.agreement.stockID : "none was found!")
-				);
-				return { handled: false, reason: "CREATEBUDGET:bad-stockID" };
+
+		const budgetPub = await this.#publicKeyOf(secret);
+		agreement.budgetID = budgetPub;                       // agreement is public: public key only
+
+		// ── uniqueness (problem 6) ──
+		if (type === "business" || type === "governmental") {
+			if (!agreement.stockID) {
+				this.errorMessage("A business or governmental budget needs a stockID.");
+				return { handled: false, reason: "CREATEBUDGET:no-stockID" };
 			}
+			const first = await this.#earliestBudgetForStock(agreement.stockID);
+			if (first && first.budgetID !== budgetPub) {
+				this.errorMessage(`${agreement.stockID} already exists (block ${first.blockID}).`);
+				return { handled: false, reason: "CREATEBUDGET:duplicate" };
+			}
+		}
 
-			building.noteType = details.agreement.stockID;
-			this.noteTypeS = building.noteType;
+		const building = JSON.parse(JSON.stringify(formerBlock || this.defaultBlock));
+		building.transType  = "CREATEBUDGET";
+		building.transValue = details.transValue || agreement.value || 0;
+		building.budgetID   = budgetPub;                       // problem 2: set once, never overwritten
+		building.agreement  = agreement;
+		delete building.productNote;
 
-			// If a budget block already exists for this stockID, don't duplicate.
-			const existing = await this.getTransBlock(1, { noteTypeS: building.noteType, noteType: building.noteType });
-			if (existing.length && existing[0].budgetID) {
-				const budgetData = await this.getCurrentBudgetBlock(existing[0].budgetID);
-				if (budgetData) {
-					this.errorMessage("Budget Already Exists");
-					return { handled: false, reason: "CREATEBUDGET:exists" };
+		let signKey;
+
+		// ── business: manager's private note + fresh public product note ──
+		if (type === "business") {
+			if (note.rankPref === "businessManager") {
+				if (!Array.isArray(note.businesses)) note.businesses = [];
+				if (!note.businesses.includes(secret)) note.businesses.push(secret);
+			} else {
+				if (note.budgetID && note.budgetID !== secret) {
+					this.errorMessage("Can't create a new business from an existing business note. Use another note.");
+					return { handled: false, reason: "CREATEBUDGET:business-exists" };
 				}
+				note.budgetID = secret;                          // private side
 			}
 
-			const motherKeys = await this.#generateMotherKeys();
-			let privKey = motherKeys.noteAddresses[building.noteType]
-				|| await this.generateKey(40, true);
-			let id = await this.generateKey(10);
-			await this.setPrivateKey(privKey, id);
+			const marketSecret  = await this.generateKey(50, true);
+			const marketAddress = await this.#publicKeyOf(marketSecret);
+			const server        = ctx.currentNote || {};
 
-			exchangeNote = JSON.parse(JSON.stringify(this.defaultScriptbill));
-			exchangeNote.exchangeID  = await this.getPublicKey(id);
-			exchangeNote.exchangeKey = privKey;
-			exchangeNote.noteType    = building.noteType;
+			building.productNote = await this.#toPublicMarketNote({
+				...JSON.parse(JSON.stringify(this.defaultBlock.exchangeNote)),
+				walletID     : note.walletID,
+				exchangeID   : marketAddress,
+				exchangeKey  : marketSecret,                     // public note's key: published by design
+				noteType     : agreement.stockID,
+				stockID      : agreement.stockID,
+				creditType   : note.noteType,
+				motherKey    : note.noteAddress,
+				budgetID     : budgetPub,                        // public side
+				exchangeValue: 0, demandValue: 0, noteValue: 0, stockValue: 0, bondValue: 0,
+				rankPref     : "business",
+				noteServer   : server.noteServer || note.noteServer || this.#default_scriptbill_server,
+				noteKey      : server.noteKey || "",
+				transType    : "CREATEBUDGET",
+				transTime    : this.currentTime(),
+			});
 
-			if (motherKeys[building.noteType]) {
-				id = await this.generateKey(10);
-				await this.setPrivateKey(motherKeys[building.noteType], id);
-				exchangeNote.motherKey = await this.getPublicKey(id);
-				exchangeNote.creditType = building.noteType.slice(0, building.noteType.lastIndexOf("CRD"));
-			} else {
-				exchangeNote.motherKey  = note.noteAddress;
-				exchangeNote.noteValue  = note.noteValue;
-				exchangeNote.creditType = note.noteType;
-			}
-
-			if (note.withdrawAccount && !this.withdrawAccount) {
-				exchangeNote.withdrawAccount = note.withdrawAccount;
-			} else if (this.withdrawAccount) {
-				exchangeNote.withdrawAccount = this.withdrawAccount;
-			}
-
-			// Attach the budget ID, respecting mother keys when applicable.
-			if (details.agreement.stockID && motherKeys.budgetIDS[details.agreement.stockID]) {
-				note.budgetID = motherKeys.budgetIDS[details.agreement.stockID];
-			} else if (details.agreement.stockID) {
-				note.budgetID = this.#budgetSecret;
-			}
-			id = await this.generateKey(10);
-			await this.setPrivateKey(this.#budgetSecret, id);
-			exchangeNote.budgetID     = await this.getPublicKey(id);
-			details.agreement.budgetID = exchangeNote.budgetID;
-			exchangeNote.transTime    = this.currentTime();
-			exchangeNote.stockID      = exchangeNote.noteType.slice(0, exchangeNote.noteType.lastIndexOf("CRD")) + "BND";
-
-			details.budgetID = exchangeNote.budgetID;
-			building.budgetID = details.budgetID;
-
-			note.budgetKey = await this.generateKey(10, true, true);
-			id = await this.generateKey(10);
-			await this.setPrivateKey(note.budgetKey, id);
-			building.budgetKey = await this.getPublicKey(id, true);
-			building.__postSign = {
-				field: "budgetSign",
-				key: note.budgetKey,
-				text: "__blockID",
-			};
+			signKey = await this.#mintBudgetKey(note, budgetPub);
+			const shareKey = await this.generateKey(10, true, true);
+			if (!note.shareKeys || typeof note.shareKeys !== "object") note.shareKeys = {};
+			note.shareKeys[budgetPub] = shareKey;
+			building.shareholderKey = await this.#publicKeyOf(shareKey);
 		}
-		// ── personal / family ──
+
+		// ── governmental: the creating note IS the public exchange note ──
+		else if (type === "governmental") {
+			if (note.noteType !== agreement.stockID) {
+				this.errorMessage(
+					"A governmental budget must be created by the public note of the new credit " +
+					`(noteType ${agreement.stockID}). Create it through createNewScriptbillWallet().`
+				);
+				return { handled: false, reason: "CREATEBUDGET:wrong-note-type" };
+			}
+			if (!note.noteSecret || !note.noteAddress) {
+				return { handled: false, reason: "CREATEBUDGET:no-note-keys" };
+			}
+
+			note.budgetID = secret;                              // private side (kept by the manager)
+
+			const testType = agreement.stockID.slice(0, agreement.stockID.lastIndexOf("CRD"));
+			let motherKey  = note.motherKey || note.noteAddress;
+			if (this.#fiatCurrencies[testType]) {
+				const motherKeys = await this.#generateMotherKeys();
+				if (motherKeys && motherKeys[agreement.stockID]) motherKey = await this.#publicKeyOf(motherKeys[agreement.stockID]);
+			}
+
+			building.exchangeNote = await this.#toPublicMarketNote({
+				...JSON.parse(JSON.stringify(this.defaultBlock.exchangeNote)),
+				walletID       : note.walletID,
+				exchangeID     : note.noteAddress,
+				exchangeKey    : note.noteSecret,                // public note's key: published by design
+				noteType       : agreement.stockID,
+				creditType     : note.creditType,
+				motherKey,
+				motherType     : agreement.motherType || note.motherType || "SBCRD",
+				motherValue    : note.motherValue    ?? 0,
+				noteValue      : note.noteValue      ?? 0,
+				exchangeValue  : note.exchangeValue  ?? 1,
+				demandValue    : note.demandValue    ?? 0,
+				budgetID       : budgetPub,                      // public side
+				stockID        : agreement.stockID.replace(/CRD$/, "BND"),
+				noteServer     : note.noteServer,
+				noteKey        : note.noteKey,
+				withdrawAccount: this.withdrawAccount || note.withdrawAccount,
+				transType      : "CREATEBUDGET",
+				transTime      : this.currentTime(),
+			});
+
+			signKey = await this.#mintBudgetKey(note, budgetPub);
+			const shareKey = await this.generateKey(10, true, true);
+			if (!note.shareKeys || typeof note.shareKeys !== "object") note.shareKeys = {};
+			note.shareKeys[budgetPub] = shareKey;
+			building.shareholderKey = await this.#publicKeyOf(shareKey);
+		}
+
+		// ── personal / family: the budget secret itself signs ──
 		else {
-			// Legacy behaves like business in terms of storage but without the
-			// productNote exchange-market setup. We mirror that path.
-			if (!building.budgetID) {
-				const id = await this.generateKey(10);
-				await this.setPrivateKey(this.#budgetSecret, id);
-				building.budgetID = await this.getPublicKey(id);
-			}
-			note.budgetKey = await this.generateKey(10, true, true);
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(note.budgetKey, id);
-			building.budgetKey  = await this.getPublicKey(id, true);
-			building.__postSign = {
-				field: "budgetSign",
-				key: note.budgetKey,
-				text: "__blockID",
-			};
+			signKey = this.#isECDSAKey(secret) ? secret : await this.#mintBudgetKey(note, budgetPub);
 		}
 
-		// Ensure budgetSign exists even if the branch above didn't sign.
-		if (!building.budgetSign) {
-			const id = await this.generateKey(10);
-			await this.setPrivateKey(this.#budgetSecret, id);
-			building.budgetKey = await this.getPublicKey(id, true);
-			building.__postSign = {
-				field: "budgetSign",
-				key: this.#budgetSecret,
-				text: "__blockID",
-			};
-		}
+		// ── signature (problem 1: no fallback overwrites this) ──
+		building.budgetKey  = await this.#publicKeyOf(signKey);
+		building.__postSign = { field: "budgetSign", key: signKey, text: "__blockID" };
+		building.__lockMarketNotes = true;                   // stop #txFinalize's fiat rebuild
 
-		building.budgetID = details.budgetID;
-		building.agreement = details.agreement;
+		building.budgetRefs = Array.from(new Set([...(Array.isArray(building.budgetRefs) ? building.budgetRefs : []), budgetPub]));
+		building.budgetCredit = agreement.budgetCredit || note.noteType;
+		building.expiry = Number.MAX_SAFE_INTEGER;           // Infinity serialises to null
 
-		if (!building.budgetRefs) building.budgetRefs = [];
-		building.budgetRefs.push(details.budgetID);
-
-		building.budgetCredit = details.agreement.budgetCredit || note.noteType;
-		building.expiry       = Infinity;
-		building.transType    = "CREATEBUDGET";
-		building.transValue   = details.transValue;
-		if (exchangeNote) building.exchangeNote = exchangeNote;
-
-		if (!note.noteBudgets || typeof note.noteBudgets !== "object") note.noteBudgets = [];
-		note.noteBudgets.push(this.#budgetSecret);
+		if (!Array.isArray(note.noteBudgets)) note.noteBudgets = [];
+		if (!note.noteBudgets.includes(secret)) note.noteBudgets.push(secret);
 
 		return { handled: true, block: building };
 	}
@@ -34643,130 +33646,64 @@ static Base64 = {
 	// the note's value does not change — it stays queued.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleDeposit(ctx) {
-		const { note, details, response, formerBlock } = ctx;
+		const { note, details, response } = ctx;
+		const amount = this.#n(details.transValue);
+		if (!(amount > 0)) return this.#txFail("DEPOSIT:bad-amount", "Enter an amount greater than zero.");
 
-		// ── Pairing check: find a WITHDRAW with transValue >= request ──
-		// Note: legacy accepts a WITHDRAW response to bypass this lookup. Keep
-		// that bypass — it's an optimization, not a behavioral change.
-		let counterpartWithdraws;
-		if (response && response.transType === "WITHDRAW") {
-			counterpartWithdraws = [response];
-		} else {
-			counterpartWithdraws = await this.getTransBlock(100, {
-				transType: "WITHDRAW",
-				transValue: details.transValue + " >=",
+		let withdraw = response && response.transType === "WITHDRAW" ? response : null;
+		if (!withdraw && details.withdrawBlockID) withdraw = (await this.getTransBlock(1, { blockID: details.withdrawBlockID }))[0] || null;
+
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "DEPOSIT";
+		b.transValue = amount;
+		b.billed = false;
+
+		const agreement = this.#storeAgreementKey(note, await this.createAgreement("", b));
+		agreement.value = amount;
+		agreement.agreeType = "DEPOSIT";
+		agreement.ExecTime = parseInt(this.currentTime()) + parseInt(this.calculateTime("3 Days"));
+
+		if (withdraw && withdraw.transType === "WITHDRAW" && withdraw.noteType === note.noteType) {
+			const used = (await this.getTransBlock(200, { referenceID: withdraw.blockID, transType: "DEPOSIT" }))
+				.filter((d) => d.billed === true && !this.isRejectedBlock(d.blockID))
+				.reduce((s, d) => s + this.#n(d.transValue), 0);
+
+			if (used + amount <= this.#n(withdraw.transValue) + 1e-9) {
+				b.billed = true;
+				b.referenceID = withdraw.blockID;
+				agreement.withdrawAccount = withdraw.withdrawAccount;
+				const key = withdraw.agreement && withdraw.agreement.agreeKey;
+				if (typeof key === "string" && [128, 171].includes(key.length)) b.recipient = await this.#sealFor(key, agreement);
+			} else {
+				this.errorMessage("That withdrawal has no capacity left for this amount; the deposit is recorded unbilled.");
+			}
+		} else if (this.depositInstance && this.depositInstanceKey) {
+			const trusted = await this.getCurrentExchangeNote(note.noteType).catch(() => null);
+			Object.assign(agreement, {
+				depositInstance   : this.depositInstance,
+				depositInstanceKey: this.depositInstanceKey,
+				depositServer     : this.depositServer || "",
+				depositType       : this.depositType || "",
+				depositRequestType: this.depositRequestType || "",
+				depositBody       : this.depositBody || "",
 			});
-		}
-		const pairedWithdraw = (Array.isArray(counterpartWithdraws) ? counterpartWithdraws : [])
-			.find((w) =>
-				w && w.blockID &&
-				w.transType === "WITHDRAW" &&
-				parseFloat(w.transValue) >= parseFloat(details.transValue)
-			);
-
-		// ── Build the block ──
-		const building = JSON.parse(JSON.stringify(formerBlock));
-		building.transType  = "DEPOSIT";
-		building.transValue = details.transValue;
-
-		// Agreement — matches legacy. Always attached so the block is complete.
-		let agreement = details.agreement;
-		if (!agreement || !agreement.agreeID) {
-			agreement = await this.createAgreement("", building);
-			if (!note.agreements || typeof note.agreements !== "object") note.agreements = [];
-			note.agreements.push({
-				agreeID: agreement.agreeID,
-				key:     agreement.privateKey,
-				signKey: agreement.senderSignKey,
-			});
-			if( note.referer ){
-				building.referer = this.encrypt( agreement.privateKey, note.referer );
+			if (trusted && trusted.depositServer && String(agreement.depositServer).startsWith(trusted.depositServer)) {
+				b.billed = true;
+				const ex = this.#txClone(trusted);
+				ex.noteValue = this.#n(ex.noteValue) + amount;
+				if (this.#n(ex.exchangeValue) >= amount) ex.exchangeValue = this.#n(ex.exchangeValue) - amount;
+				else ex.demandValue = this.#n(ex.demandValue) + amount;
+				b.exchangeNote = ex;
+			} else {
+				this.errorMessage("This exchange market has no trusted deposit server; the deposit is recorded unbilled.");
 			}
-		}
-		agreement = JSON.parse(JSON.stringify(agreement));
-		if (!agreement.ExecTime) {
-			agreement.ExecTime = parseInt(this.currentTime()) +
-				parseInt(this.calculateTime("3 Days"));
-		}
-		if (!agreement.value || agreement.value != details.transValue) {
-			agreement.value = details.transValue;
-		}
-
-		const privKey = agreement.privateKey || await this.generateKey(30, true, true);
-		delete agreement.privateKey;
-		const id = await this.generateKey(10);
-		await this.setPrivateKey(privKey, id);
-
-		building.blockRef = await this.getPublicKey(id, true);
-		building.signRef  = pairedWithdraw
-			? await this.Sign(privKey, pairedWithdraw.signRef)
-			: await this.generateKey(20);
-
-		// Recipient: the withdrawal account if we found a matching withdraw;
-		// otherwise, address the block to the note itself (an "unclaimed"
-		// deposit — the counterpart withdraw, when it arrives, will be matched
-		// by blockRef/signRef/transValue via getTransBlock).
-		building.recipient = this.encrypt(
-			JSON.stringify(agreement),
-			pairedWithdraw ? pairedWithdraw.recipient : note.noteAddress
-		);
-		building.agreement = agreement;
-		building.agreements[agreement.agreeID] = building.blockID || "";
-
-		// ── Conditional billing ──
-		if (pairedWithdraw) {
-			// Legacy-equivalent billing.
-			if (response && response.transType === "WITHDRAW") {
-				building.exchangeNote = JSON.parse(JSON.stringify(response.exchangeNote || {}));
-				if (response.exchangeNote) {
-					building.exchangeNote = JSON.parse(JSON.stringify(response.exchangeNote));
-				}
-			} else if (this.#currentNote) {
-				building.exchangeNote = JSON.parse(JSON.stringify(this.#currentNote));
-			}
-
-			if (building.exchangeNote && building.exchangeNote.exchangeID) {
-				if (this.#fiatCurrencies[note.noteType.slice(0, note.noteType.lastIndexOf("CRD"))]) {
-					building.exchangeNote.noteServer =
-						`https://${note.noteType.slice(0, note.noteType.lastIndexOf("CRD"))}.` +
-						`${this.#default_scriptbill_server.substring(8)}`;
-				}
-				if (!building.exchangeNote.exchangeValue) building.exchangeNote.exchangeValue = 0;
-				if (!building.exchangeNote.demandValue)  building.exchangeNote.demandValue  = 0;
-
-				if (building.exchangeNote.exchangeValue >= details.transValue) {
-					building.exchangeNote.exchangeValue =
-						parseFloat(building.exchangeNote.exchangeValue) - parseFloat(details.transValue);
-				} else {
-					building.exchangeNote.demandValue =
-						parseFloat(building.exchangeNote.demandValue) + parseFloat(details.transValue);
-				}
-			}
-
-			note.noteValue = parseFloat(note.noteValue) + parseFloat(details.transValue);
-			this.successMessage("DEPOSIT billed — matched a WITHDRAW of value " +
-								pairedWithdraw.transValue);
 		} else {
-			// Unpaired: no billing, no exchange note mutation. The block is
-			// still complete and sharable; the note's value stays as-is.
-			this.successMessage(
-				"DEPOSIT block created without billing — no WITHDRAW of value " +
-				details.transValue + " or higher was found. " +
-				"The block will be billed once a matching WITHDRAW is registered."
-			);
+			this.errorMessage("No withdrawal or deposit instance was found; the deposit is recorded unbilled.");
 		}
 
-		// Referee passthrough (unchanged).
-		if (note.referee) {
-			const accd = await this.getAccountData();
-			const result = { loanValue: accd.loanValue };
-			building.referer = this.encrypt(JSON.stringify(result), note.referee);
-		}
-
-		// Preserve legacy's `isExchangeMarketMining` expectation for downstream.
-		if (this.#isExchangeDeposit) building.isExchangeMarketMining = 1;
-
-		return { handled: true, block: building };
+		b.agreement = agreement;
+		b.__selfAgreement = agreement.agreeID;
+		return { handled: true, block: b };
 	}
 	
 	// ──────────────────────────────────────────────────────────────────────────
@@ -34788,735 +33725,97 @@ static Base64 = {
 	static #txRegistry_() {
 		if (this.#txRegistry) return this.#txRegistry;
 
-		const R = [];
-		const add = (entry) => R.push(entry);
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 1 — CREATE / UPDATE / SEND
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── CREATE ──
-		add({
-			type: "CREATE",
-			matches: (c) => c.details.transType === "CREATE",
-			handler: (c) => this.#txHandleCreate(c),
-		});
-		
-		// ── RECIEVE (catch-all for every #transRecieve flavour) ──
-	// Also handles the RESPONSE-side flows for CONFIRM / AGREEMENTUPDATE /
-	// CANCELLED / RECIEVE / etc., all dispatched internally by
-	// #txHandleRecieve based on details.transType and response.transType.
-	//
-	// MUST be placed after the more specific receive handlers:
-	//   INVESTRECIEVE, VIEWADVERT, PUBLISHADVERT, STOCKRECIEVE,
-	//   BONDRECIEVE, PROFITRECIEVE, AGREEMENTSIGN.
-	add({
-		type: "RECIEVE",
-		matches: (c) => {
-			// Must have a response to receive *from*.
-			if (!c.response || !c.response.blockID) return false;
-
-			// The response must be a send-type block (or SPLIT) — that's the
-			// precondition #txHandleRecieve's internal guard checks.
-			const responseIsSend =
-				this.#transSend.includes(c.response.transType) ||
-				c.response.transType === "SPLIT";
-			if (!responseIsSend) return false;
-
-			// The request must be a receive-type block, or a MERGE.
-			const detailsIsReceive =
-				this.#transRecieve.includes(c.details.transType) ||
-				c.details.transType === "MERGE";
-			if (!detailsIsReceive) return false;
-
-			return true;
-		},
-		handler: (c) => this.#txHandleRecieve(c),
-	});
-		
-		// ── CANCEL (any note; retracts a send it authored) ──
-		add({
-			type: "CANCEL",
-			matches: (c) =>
-				c.details.transType === "CANCEL" &&
-				!!c.details.blockRef &&
-				(!!c.details.cancelKey || !!this.cancelKey),
-			handler: (c) => this.#txHandleCancel(c),
-		});
-
-		// ── AGREEMENTRECIEVE (any note; closes an agreement once handshake completes) ──
-		add({
-			type: "AGREEMENTRECIEVE",
-			matches: (c) =>
-				c.details.transType === "AGREEMENTRECIEVE" &&
-				c.response &&
-				(c.response.transType === "AGREEMENTSIGN" || c.response.transType === "AGREEMENTREQUEST") &&
-				!!c.response.blockRef,
-			handler: (c) => this.#txHandleAgreementReceive(c),
-		});
-
-		// ── UPDATE (legacy-delegated) ──
-		add({
-			type: "UPDATE",
-			matches: (c) => c.details.transType === "UPDATE",
-			handler: (c) => this.#txHandleUpdate(c),
-		});
-
-		// ── SEND: to exchange note (auto-receive in the tail) ──
-		add({
-			type: "SEND",
-			matches: (c) =>
-				!this.#isExchangeMarketMining &&
-				c.currentNote && c.currentNote.noteAddress &&
-				c.currentNote.noteAddress === c.details.recipient,
-			handler: (c) => this.#txHandleSendAutoReceive(c),
-		});
-
-		// ── SEND: simple ──
-		add({
-			type: "SEND",
-			matches: (c) =>
-				!this.#isExchangeMarketMining &&
-				!c.details.productID &&
-				c.details.transType !== "ADVERT" &&
-				Number(c.note.loanValue || 0) <= Number(c.note.noteValue || 0) &&
-				Number(c.details.transValue || 0) <= Number(c.note.noteValue || 0),
-			handler: (c) => this.#txHandleSendSimple(c),
-		});
-
-		// ── SEND: catch-all ──
-		/*add({
-			type: "SEND",
-			matches: () => true,
-			handler: () => ({ handled: false, reason: "SEND:catch-all" }),
-		});*/
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 1.5 — WITHDRAW / DEPOSIT
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── WITHDRAW ──
-		add({
-			type: "WITHDRAW",
-			matches: (c) => c.details.transType === "WITHDRAW" && c.details.withdrawAccount,
-			handler: (c) => this.#txHandleWithdraw(c),
-		});
-
-		// ── DEPOSIT ──
-		add({
-			type: "DEPOSIT",
-			matches: (c) => c.details.transType === "DEPOSIT",
-			handler: (c) => this.#txHandleDeposit(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 2 — Budget family (CRD / personal only)
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── CREATEPRODUCT ──
-		add({
-			type: "CREATEPRODUCT",
-			matches: (c) =>
-				c.details.transType === "CREATEPRODUCT" &&
-				c.details.agreement &&
-				c.details.agreement.productConfig,
-			handler: (c) => this.#txHandleCreateProduct(c),
-		});
-
-		// ── UPDATEPRODUCT ──
-		add({
-			type: "UPDATEPRODUCT",
-			matches: (c) =>
-				c.details.transType === "UPDATEPRODUCT" &&
-				c.details.productID &&
-				c.details.agreement,
-			handler: (c) => this.#txHandleUpdateProduct(c),
-		});
-
-		// ── CREATEBUDGET ──
-		add({
-			type: "CREATEBUDGET",
-			matches: (c) =>
-				c.details.transType === "CREATEBUDGET" &&
-				c.details.agreement &&
-				c.details.agreement.budgetType,
-			handler: (c) => this.#txHandleCreateBudget(c),
-		});
-
-		// ── UPDATEBUDGET ──
-		add({
-			type: "UPDATEBUDGET",
-			matches: (c) =>
-				c.details.transType === "UPDATEBUDGET" &&
-				c.details.agreement &&
-				this.#budgetSecret,
-			handler: (c) => this.#txHandleUpdateBudget(c),
-		});
-
-		// ── ADDITEM ──
-		add({
-			type: "ADDITEM",
-			matches: (c) =>
-				c.details.transType === "ADDITEM" &&
-				c.details.agreement &&
-				this.#budgetSecret,
-			handler: (c) => this.#txHandleAddItem(c),
-		});
-
-		// ── UPDATEITEM ──
-		add({
-			type: "UPDATEITEM",
-			matches: (c) =>
-				c.details.transType === "UPDATEITEM" &&
-				c.details.agreement &&
-				this.#budgetSecret,
-			handler: (c) => this.#txHandleUpdateItem(c),
-		});
-
-		// ── CANCELITEM ──
-		add({
-			type: "CANCELITEM",
-			matches: (c) =>
-				c.details.transType === "CANCELITEM" &&
-				c.details.agreement &&
-				this.#budgetSecret,
-			handler: (c) => this.#txHandleCancelItem(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 3 — Loan family
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── LOAN ──
-		add({
-			type: "LOAN",
-			matches: (c) => c.details.transType === "LOAN",
-			handler: (c) => this.#txHandleUpdateLoan(c),
-		});
-
-		// ── INTERESTPAY (send-path) ──
-		add({
-			type: "INTERESTPAY",
-			matches: (c) =>
-				c.details.transType === "INTERESTPAY" &&
-				c.details.agreement &&
-				c.details.agreement.agreeID,
-			handler: (c) => this.#txHandleInterestPay(c),
-		});
-
-		// ── INTERESTPAY (update-path) ──
-		add({
-			type: "INTERESTPAY",
-			matches: (c) => c.details.transType === "INTERESTPAY",
-			handler: (c) => this.#txHandleUpdateInterestPay(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 4 — Agreement cipher family
-		// (AGREEMENTUPDATE has no matcher — it's a morph of AGREEMENTSIGN)
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── AGREESEND (creation path) ──
-		add({
-			type: "AGREESEND",
-			matches: (c) =>
-				c.details.transType === "AGREESEND" &&
-				!this.#agreeBlock &&
-				c.details.agreement &&
-				c.details.agreement.agreeID &&
-				!(c.formerBlock && c.formerBlock.agreements &&
-				  c.formerBlock.agreements[c.details.agreement.agreeID] &&
-				  !c.details.agreement.privateKey),
-			handler: (c) => this.#txHandleAgreeSendCreate(c),
-		});
-
-		// ── AGREESEND (receive path) ──
-		add({
-			type: "AGREESEND",
-			matches: (c) =>
-				c.details.transType === "AGREESEND" &&
-				(
-					this.#agreeBlock ||
-					(c.details.agreement &&
-					 c.details.agreement.agreeID &&
-					 (!c.details.agreement.privateKey ||
-					  this.#transRecieve.includes(c.details.transType)))
-				),
-			handler: (c) => this.#txHandleAgreeSendReceive(c),
-		});
-
-		// ── AGREESEND catch-all ──
-		add({
-			type: "AGREESEND",
-			matches: () => true,
-			handler: () => ({ handled: false, reason: "AGREESEND:catch-all" }),
-		});
-
-		// ── AGREEMENTREQUEST ──
-		add({
-			type: "AGREEMENTREQUEST",
-			matches: (c) =>
-				c.details.transType === "AGREEMENTREQUEST" &&
-				c.details.agreement &&
-				c.details.agreement.agreeKey,
-			handler: (c) => this.#txHandleAgreementRequest(c),
-		});
-
-		// ── AGREEMENTSIGN (also produces AGREEMENTUPDATE when response.transType
-		//    === "AGREEMENTSIGN") ──
-		add({
-			type: "AGREEMENTSIGN",
-			matches: (c) => c.details.transType === "AGREEMENTSIGN",
-			handler: (c) => this.#txHandleAgreementSign(c),
-		});
-
-		// ── CANCELLED ──
-		add({
-			type: "CANCELLED",
-			matches: (c) => c.details.transType === "CANCELLED",
-			handler: (c) => this.#txHandleCancelled(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 5 — Product purchase + profit sharing
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── BUYPRODUCT ──
-		add({
-			type: "BUYPRODUCT",
-			matches: (c) =>
-				c.details.transType === "BUYPRODUCT" &&
-				c.details.productID &&
-				c.details.agreement &&
-				c.details.agreement.productConfig,
-			handler: (c) => this.#txHandleBuyProduct(c),
-		});
-
-		// ── PRODUCTSUB ──
-		add({
-			type: "PRODUCTSUB",
-			matches: (c) =>
-				c.details.transType === "PRODUCTSUB" &&
-				c.details.productID &&
-				c.details.agreement &&
-				c.details.agreement.productConfig,
-			handler: (c) => this.#txHandleProductSub(c),
-		});
-
-		// ── PROFITSHARING ──
-		add({
-			type: "PROFITSHARING",
-			matches: (c) =>
-				c.details.transType === "PROFITSHARING" &&
-				c.details.productID &&
-				c.details.agreement,
-			handler: (c) => this.#txHandleProfitSharing(c),
-		});
-
-		// ── PROFITRECIEVE ──
-		add({
-			type: "PROFITRECIEVE",
-			matches: (c) =>
-				c.details.transType === "PROFITRECIEVE" &&
-				c.details.productID &&
-				c.details.agreement,
-			handler: (c) => this.#txHandleProfitReceive(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// BATCH 6 — Stock / bond purchase, sell (deferred), quote
-		// ════════════════════════════════════════════════════════════════════
-
-		// ── BUYSTOCK (CRD only) ──
-		add({
-			type: "BUYSTOCK",
-			matches: (c) =>
-				c.details.transType === "BUYSTOCK" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.details.budgetID,
-			handler: (c) => this.#txHandleBuyStock(c),
-		});
-
-		// ── BUYBOND (CRD only) ──
-		add({
-			type: "BUYBOND",
-			matches: (c) =>
-				c.details.transType === "BUYBOND" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.details.budgetID,
-			handler: (c) => this.#txHandleBuyBond(c),
-		});
-
-		// ── SOLDSTOCK (CRD only; response to BUYSTOCK) ──
-		add({
-			type: "SOLDSTOCK",
-			matches: (c) =>
-				c.details.transType === "SOLDSTOCK" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "BUYSTOCK",
-			handler: (c) => this.#txHandleSoldStock(c),
-		});
-
-		// ── SOLDBOND (CRD only; response to BUYBOND) ──
-		add({
-			type: "SOLDBOND",
-			matches: (c) =>
-				c.details.transType === "SOLDBOND" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "BUYBOND",
-			handler: (c) => this.#txHandleSoldBond(c),
-		});
-
-		// ── QUOTESTOCK (CRD only; response to SOLDSTOCK) ──
-		add({
-			type: "QUOTESTOCK",
-			matches: (c) =>
-				c.details.transType === "QUOTESTOCK" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "SOLDSTOCK",
-			handler: (c) => this.#txHandleQuoteStock(c),
-		});
-
-		// ── QUOTEBOND (CRD only; response to SOLDBOND) ──
-		add({
-			type: "QUOTEBOND",
-			matches: (c) =>
-				c.details.transType === "QUOTEBOND" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "SOLDBOND",
-			handler: (c) => this.#txHandleQuoteBond(c),
-		});
-		
-		// ── SELLSTOCK (STK or CRD note with note.budgetID) ──
-		add({
-			type: "SELLSTOCK",
-			matches: (c) =>
-				c.details.transType === "SELLSTOCK" &&
-				c.note.budgetID &&
-				(c.note.noteType.includes("STK") || c.note.noteType.includes("CRD")),
-			handler: (c) => this.#txHandleSellStock(c),
-		});
-
-		// ── SELLBOND (BND or CRD note with note.budgetID) ──
-		add({
-			type: "SELLBOND",
-			matches: (c) =>
-				c.details.transType === "SELLBOND" &&
-				c.note.budgetID &&
-				(c.note.noteType.includes("BND") || c.note.noteType.includes("CRD")),
-			handler: (c) => this.#txHandleSellBond(c),
-		});
-
-		// ── SOLDSTOCK (CRD note; response to BUYSTOCK) ──
-		add({
-			type: "SOLDSTOCK",
-			matches: (c) =>
-				c.details.transType === "SOLDSTOCK" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "BUYSTOCK",
-			handler: (c) => this.#txHandleSoldStock(c),
-		});
-
-		// ── SOLDBOND (CRD note; response to BUYBOND) ──
-		add({
-			type: "SOLDBOND",
-			matches: (c) =>
-				c.details.transType === "SOLDBOND" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "BUYBOND",
-			handler: (c) => this.#txHandleSoldBond(c),
-		});
-
-		// ── QUOTESTOCK (CRD note; response to SOLDSTOCK) ──
-		add({
-			type: "QUOTESTOCK",
-			matches: (c) =>
-				c.details.transType === "QUOTESTOCK" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "SOLDSTOCK",
-			handler: (c) => this.#txHandleQuoteStock(c),
-		});
-
-		// ── QUOTEBOND (CRD note; response to SOLDBOND) ──
-		add({
-			type: "QUOTEBOND",
-			matches: (c) =>
-				c.details.transType === "QUOTEBOND" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "SOLDBOND",
-			handler: (c) => this.#txHandleQuoteBond(c),
-		});
-
-		// ── STOCKPAY (CRD note; budget owner) ──
-		add({
-			type: "STOCKPAY",
-			matches: (c) =>
-				c.details.transType === "STOCKPAY" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.note.budgetID,
-			handler: (c) => this.#txHandleStockPay(c),
-		});
-
-		// ── BONDPAY (CRD note; exchange market) ──
-		add({
-			type: "BONDPAY",
-			matches: (c) =>
-				c.details.transType === "BONDPAY" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.note.budgetID,
-			handler: (c) => this.#txHandleBondPay(c),
-		});
-
-		// ── STOCKRECIEVE (STK note; response to STOCKPAY) ──
-		add({
-			type: "STOCKRECIEVE",
-			matches: (c) =>
-				c.details.transType === "STOCKRECIEVE" &&
-				c.note.noteType && c.note.noteType.includes("STK") &&
-				c.response && c.response.transType === "STOCKPAY",
-			handler: (c) => this.#txHandleStockReceive(c),
-		});
-
-		// ── BONDRECIEVE (BND note; response to BONDPAY) ──
-		add({
-			type: "BONDRECIEVE",
-			matches: (c) =>
-				c.details.transType === "BONDRECIEVE" &&
-				c.note.noteType && c.note.noteType.includes("BND") &&
-				c.response && c.response.transType === "BONDPAY",
-			handler: (c) => this.#txHandleBondReceive(c),
-		});
-
-		// ── SELLSTOCK (STK only) — DEFERRED ──
-		// Legacy's SELLSTOCK branch swaps note identity mid-flight: it rebuilds
-		// newBlock from `response`, discarding the block #txFinalize signed.
-		// Migrating it requires a "pre-signed block" contract extension in
-		// #txFinalize (so it doesn't re-sign). Deferred until that contract
-		// is in place. Falls through to legacy for now.
-		//
-		// add({
-		//     type: "SELLSTOCK",
-		//     matches: (c) =>
-		//         c.details.transType === "SELLSTOCK" &&
-		//         c.note.noteType && c.note.noteType.includes("STK"),
-		//     handler: (c) => this.#txHandleSellStock(c),
-		// });
-
-		// ── SELLBOND (BND only) — DEFERRED ──
-		// Same note-identity swap as SELLSTOCK. Deferred for the same reason.
-		//
-		// add({
-		//     type: "SELLBOND",
-		//     matches: (c) =>
-		//         c.details.transType === "SELLBOND" &&
-		//         c.note.noteType && c.note.noteType.includes("BND"),
-		//     handler: (c) => this.#txHandleSellBond(c),
-		// });
-
-		// ── QUOTE (CRD only; morph of AGREEMENTREQUEST) ──
-		// Legacy has no distinct `details.transType === "QUOTE"` branch.
-		// QUOTE is produced by handleSubscriptions via a reassignment of
-		// details.transType from AGREEMENTREQUEST to QUOTE. Route it through
-		// the same handler.
-		add({
-			type: "QUOTE",
-			matches: (c) => c.details.transType === "QUOTE" && c.details.agreement,
-			handler: (c) => this.#txHandleAgreementRequest(c),
-		});
-
-		// ════════════════════════════════════════════════════════════════════
-		// Registered but not yet handled — kept here so the registry reflects
-		// the full set of migrated transTypes. Any transType not in #txMigrated
-		// is routed to legacy by #txGenerate before #txDispatch is called, so
-		// these entries are effectively unreachable until #txMigrated grows.
-		// ════════════════════════════════════════════════════════════════════
-		//
-		// Batches still pending (see the batch notes):
-		//   Batch 6b — SELLSTOCK / SELLBOND         (deferred)
-		//   Batch 7  — STOCKPAY / BONDPAY / STOCKRECIEVE / BONDRECIEVE
-		//   Batch 8  — ADVERT / VIEWADVERT / PUBLISHADVERT
-		//   Batch 9  — SPLIT / MERGE
-		//   Batch 10 — EXCHANGE
-		//   Batch 11 — BUSINESS / SUGGESTITEM / SUGGESTBUDGET / EXECUTEBUDGET
-		//   Batch 12 — CREDIT / GETCREDIT
-		//   Batch 13 — BARGAIN / APPEAL
-		//   Batch 14 — INVEST
-		//
-		// Each will add its own `add({...})` block above this line.
-		
-		// ── BUSINESS (BM note referencing ADDITEM/UPDATEITEM) ──
-		add({
-			type: "BUSINESS",
-			matches: (c) =>
-				c.details.transType === "BUSINESS" &&
-				c.note.rankPref === "businessManager" &&
-				c.response &&
-				(c.response.transType === "ADDITEM" || c.response.transType === "UPDATEITEM"),
-			handler: (c) => this.#txHandleBusiness(c),
-		});
-
-		// ── VOTE (STK note referencing ADDITEM/UPDATEITEM) ──
-		add({
-			type: "VOTE",
-			matches: (c) =>
-				c.details.transType === "VOTE" &&
-				c.note.noteType && c.note.noteType.includes("STK") &&
-				c.note.budgetID &&
-				c.response &&
-				(c.response.transType === "ADDITEM" || c.response.transType === "UPDATEITEM"),
-			handler: (c) => this.#txHandleVote(c),
-		});
-
-		// ── UNVOTE ──
-		add({
-			type: "UNVOTE",
-			matches: (c) =>
-				c.details.transType === "UNVOTE" &&
-				c.note.noteType && c.note.noteType.includes("STK") &&
-				c.note.budgetID &&
-				c.response &&
-				(c.response.transType === "ADDITEM" || c.response.transType === "UPDATEITEM"),
-			handler: (c) => this.#txHandleUnvote(c),
-		});
-
-		// ── SUGGESTITEM (STK note; like ADDITEM but for STK) ──
-		add({
-			type: "SUGGESTITEM",
-			matches: (c) =>
-				c.details.transType === "SUGGESTITEM" &&
-				c.note.noteType && c.note.noteType.includes("STK") &&
-				c.note.budgetID &&
-				c.details.agreement,
-			handler: (c) => this.#txHandleSuggestItem(c),
-		});
-
-		// ── SUGGESTBUDGET (STK note; like CREATEBUDGET but for STK) ──
-		add({
-			type: "SUGGESTBUDGET",
-			matches: (c) =>
-				c.details.transType === "SUGGESTBUDGET" &&
-				c.note.noteType && c.note.noteType.includes("STK") &&
-				c.details.agreement &&
-				c.details.agreement.budgetType,
-			handler: (c) => this.#txHandleSuggestBudget(c),
-		});
-
-		// ── EXECUTEBUDGET (references SUGGESTBUDGET) ──
-		add({
-			type: "EXECUTEBUDGET",
-			matches: (c) =>
-				c.details.transType === "EXECUTEBUDGET" &&
-				c.details.agreement &&
-				c.details.agreement.budgetID &&
-				c.response && c.response.transType === "SUGGESTBUDGET",
-			handler: (c) => this.#txHandleExecuteBudget(c),
-		});
-		
-		// ── ADVERT (CRD; create an advert) ──
-		add({
-			type: "ADVERT",
-			matches: (c) =>
-				c.details.transType === "ADVERT" &&
-				c.details.agreement &&
-				c.details.agreement.advertID &&
-				c.note.noteType && c.note.noteType.includes("CRD"),
-			handler: (c) => this.#txHandleAdvert(c),
-		});
-
-		// ── VIEWADVERT (CRD; viewer receives share of the advert value) ──
-		add({
-			type: "VIEWADVERT",
-			matches: (c) =>
-				c.details.transType === "VIEWADVERT" &&
-				c.response && c.response.transType === "ADVERT",
-			handler: (c) => this.#txHandleViewAdvert(c),
-		});
-
-		// ── PUBLISHADVERT (CRD; publisher receives share) ──
-		add({
-			type: "PUBLISHADVERT",
-			matches: (c) =>
-				c.details.transType === "PUBLISHADVERT" &&
-				c.response && c.response.transType === "ADVERT",
-			handler: (c) => this.#txHandlePublishAdvert(c),
-		});
-		
-		// ── SPLIT (any note; creates a child note) ──
-		add({
-			type: "SPLIT",
-			matches: (c) => c.details.transType === "SPLIT" && !!this.#splitNote,
-			handler: (c) => this.#txHandleSplit(c),
-		});
-
-		// ── MERGE (any note; absorbs a child note) ──
-		add({
-			type: "MERGE",
-			matches: (c) =>
-				c.details.transType === "MERGE" &&
-				!!(this.mergeNoted && this.mergeNoted.noteValue),
-			handler: (c) => this.#txHandleMerge(c),
-		});
-		
-		// ── EXCHANGE (CRD; buy/sell credit between two markets) ──
-		add({
-			type: "EXCHANGE",
-			matches: (c) =>
-				c.details.transType === "EXCHANGE" &&
-				c.details.sellCredit &&
-				c.details.buyCredit &&
-				c.details.buyMarket &&
-				c.details.sellMarket,
-			handler: (c) => this.#txHandleExchange(c),
-		});
-		
-		// ── CREDIT (CRD; create a child credit) ──
-		add({
-			type: "CREDIT",
-			matches: (c) =>
-				c.details.transType === "CREDIT" &&
-				(!c.response || c.response.transType !== "GETCREDIT") &&
-				c.details.recipient,
-			handler: (c) => this.#txHandleCredit(c),
-		});
-
-		// ── GETCREDIT (CRD; redeem a child credit) ──
-		add({
-			type: "GETCREDIT",
-			matches: (c) =>
-				c.details.transType === "GETCREDIT" &&
-				c.response && c.response.transType === "CREDIT",
-			handler: (c) => this.#txHandleGetCredit(c),
-		});
-		
-		// ── INVEST (BM note; mining decision triggered by a qualifying ADDITEM) ──
-		// ── INVEST (business-budget CRD note; qualifying items) ──
-		add({
-			type: "INVEST",
-			matches: (c) =>
-				c.details.transType === "INVEST" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.note.budgetID &&
-				c.note.rankPref !== "businessManager",
-			handler: (c) => this.#txHandleInvest(c),
-		});
-
-		// ── INVESTRECIEVE (same CRD note; response to INVEST) ──
-		add({
-			type: "INVESTRECIEVE",
-			matches: (c) =>
-				c.details.transType === "INVESTRECIEVE" &&
-				c.note.noteType && c.note.noteType.includes("CRD") &&
-				c.response && c.response.transType === "INVEST",
-			handler: (c) => this.#txHandleInvestReceive(c),
-		});
-
-		this.#txRegistry = R;
-		return R;
+		const T     = (c, t) => c.details.transType === t;
+		const R     = (c, ...types) => !!(c.response && c.response.blockID && types.includes(c.response.transType));
+		const isCRD = (c) => !!(c.note.noteType && c.note.noteType.endsWith("CRD"));
+		const isSTK = (c) => !!(c.note.noteType && c.note.noteType.endsWith("STK"));
+		const isBND = (c) => !!(c.note.noteType && c.note.noteType.endsWith("BND"));
+		const E     = (type, matches, handler) => ({ type, matches, handler });
+
+		this.#txRegistry = [
+			E("CREATE",           (c) => T(c, "CREATE"),                                                (c) => this.#txHandleCreate(c)),
+			E("UPDATE",           (c) => T(c, "UPDATE"),                                                (c) => this.#txHandleUpdate(c)),
+			E("SEND",             (c) => T(c, "SEND") && !c.details.productID,                          (c) => this.#txHandleSendSimple(c)),
+			E("RECIEVE",          (c) => T(c, "RECIEVE") && R(c, ...this.#RECIEVE_SOURCES),             (c) => this.#txHandleRecieve(c)),
+			E("CANCELLED",        (c) => T(c, "CANCELLED") && R(c, ...this.#RECIEVE_SOURCES),           (c) => this.#txHandleCancelled(c)),
+			E("CANCEL",           (c) => T(c, "CANCEL") && !!c.details.blockRef,                        (c) => this.#txHandleCancel(c)),
+			E("AGREEMENTRECIEVE", (c) => T(c, "AGREEMENTRECIEVE") && R(c, "AGREEMENTSIGN", "AGREEMENTREQUEST"), (c) => this.#txHandleAgreementReceive(c)),
+
+			E("WITHDRAW",         (c) => T(c, "WITHDRAW"),                                              (c) => this.#txHandleWithdraw(c)),
+			E("DEPOSIT",          (c) => T(c, "DEPOSIT"),                                               (c) => this.#txHandleDeposit(c)),
+			E("LOAN",             (c) => T(c, "LOAN") && isCRD(c),                                      (c) => this.#txHandleUpdateLoan(c)),
+			E("INTERESTPAY",      (c) => T(c, "INTERESTPAY") && !!(c.details.agreement && c.details.agreement.agreeID), (c) => this.#txHandleInterestPay(c)),
+
+			E("AGREESEND",        (c) => T(c, "AGREESEND") && !!(c.details.agreement && c.details.agreement.agreeID),   (c) => this.#txHandleAgreeSend(c)),
+			E("AGREEMENTREQUEST", (c) => T(c, "AGREEMENTREQUEST") && !!(c.details.agreement && c.details.agreement.agreeKey), (c) => this.#txHandleAgreementRequest(c)),
+			E("AGREEMENTSIGN",    (c) => T(c, "AGREEMENTSIGN") && R(c, "AGREEMENTREQUEST"),            (c) => this.#txHandleAgreementSign(c)),
+
+			E("CREATEPRODUCT",    (c) => T(c, "CREATEPRODUCT") && !!(c.details.agreement && c.details.agreement.productConfig), (c) => this.#txHandleCreateProduct(c)),
+			E("UPDATEPRODUCT",    (c) => T(c, "UPDATEPRODUCT") && !!c.details.productID && !!c.details.agreement,              (c) => this.#txHandleUpdateProduct(c)),
+			E("CREATEBUDGET",     (c) => T(c, "CREATEBUDGET") && !!(c.details.agreement && c.details.agreement.budgetType),     (c) => this.#txHandleCreateBudget(c)),
+			E("UPDATEBUDGET",     (c) => T(c, "UPDATEBUDGET") && !!c.details.agreement && !!this.#budgetSecret,                (c) => this.#txHandleUpdateBudget(c)),
+			E("ADDITEM",          (c) => T(c, "ADDITEM") && !!c.details.agreement && !!this.#budgetSecret,                     (c) => this.#txHandleAddItem(c)),
+			E("UPDATEITEM",       (c) => T(c, "UPDATEITEM") && !!c.details.agreement && !!this.#budgetSecret,                  (c) => this.#txHandleUpdateItem(c)),
+			E("CANCELITEM",       (c) => T(c, "CANCELITEM") && !!c.details.agreement && !!this.#budgetSecret,                  (c) => this.#txHandleCancelItem(c)),
+
+			E("BUYPRODUCT",       (c) => T(c, "BUYPRODUCT") && !!c.details.productID,                  (c) => this.#txProductPurchase(c, "BUYPRODUCT")),
+			E("PRODUCTSUB",       (c) => T(c, "PRODUCTSUB") && !!c.details.productID,                  (c) => this.#txProductPurchase(c, "PRODUCTSUB")),
+			E("PROFITSHARING",    (c) => T(c, "PROFITSHARING") && R(c, "BUYPRODUCT", "PRODUCTSUB") && !!c.response.profitKey, (c) => this.#txHandleProfitSharing(c)),
+			E("PROFITRECIEVE",    (c) => T(c, "PROFITRECIEVE") && R(c, "PROFITSHARING"),               (c) => this.#txHandleProfitReceive(c)),
+
+			E("BUYSTOCK",         (c) => T(c, "BUYSTOCK") && isCRD(c) && !!c.details.budgetID,        (c) => this.#txBuySecurity(c, "stock")),
+			E("BUYBOND",          (c) => T(c, "BUYBOND") && isCRD(c) && !!c.details.budgetID,         (c) => this.#txBuySecurity(c, "bond")),
+			E("SELLSTOCK",        (c) => T(c, "SELLSTOCK") && !!c.note.budgetID && (isSTK(c) || isCRD(c)), (c) => this.#txHandleSellStock(c)),
+			E("SELLBOND",         (c) => T(c, "SELLBOND") && !!c.note.budgetID && (isBND(c) || isCRD(c)),  (c) => this.#txHandleSellBond(c)),
+			E("SOLDSTOCK",        (c) => T(c, "SOLDSTOCK") && isCRD(c) && !!c.note.budgetID && R(c, "BUYSTOCK"), (c) => this.#txSoldSecurity(c, "stock")),
+			E("SOLDBOND",         (c) => T(c, "SOLDBOND") && !!c.note.budgetID && R(c, "BUYBOND"),    (c) => this.#txSoldSecurity(c, "bond")),
+			E("QUOTESTOCK",       (c) => T(c, "QUOTESTOCK") && isCRD(c) && R(c, "SOLDSTOCK", "INVESTRECIEVE"), (c) => this.#txQuoteSecurity(c, "stock")),
+			E("QUOTEBOND",        (c) => T(c, "QUOTEBOND") && isCRD(c) && R(c, "SOLDBOND"),           (c) => this.#txQuoteSecurity(c, "bond")),
+			E("STOCKPAY",         (c) => T(c, "STOCKPAY") && isCRD(c) && !!c.note.budgetID,           (c) => this.#txPaySecurity(c, "stock")),
+			E("BONDPAY",          (c) => T(c, "BONDPAY") && !!c.note.budgetID,                        (c) => this.#txPaySecurity(c, "bond")),
+			E("STOCKRECIEVE",     (c) => T(c, "STOCKRECIEVE") && R(c, "STOCKPAY", "QUOTESTOCK"),       (c) => this.#txReceiveSecurity(c, "stock")),
+			E("BONDRECIEVE",      (c) => T(c, "BONDRECIEVE") && R(c, "BONDPAY", "QUOTEBOND"),          (c) => this.#txReceiveSecurity(c, "bond")),
+
+			E("INVEST",           (c) => T(c, "INVEST") && isCRD(c) && !!c.note.budgetID && c.note.rankPref !== "businessManager", (c) => this.#txHandleInvest(c)),
+			E("INVESTRECIEVE",    (c) => T(c, "INVESTRECIEVE") && isCRD(c) && R(c, "INVEST"),          (c) => this.#txHandleInvestReceive(c)),
+
+			E("BUSINESS",         (c) => T(c, "BUSINESS") && c.note.rankPref === "businessManager" && R(c, "ADDITEM", "UPDATEITEM"), (c) => this.#txHandleBusiness(c)),
+			E("VOTE",             (c) => T(c, "VOTE") && isSTK(c) && !!c.note.shareKey && R(c, "ADDITEM", "UPDATEITEM"),   (c) => this.#txVote(c, "VOTE")),
+			E("UNVOTE",           (c) => T(c, "UNVOTE") && isSTK(c) && !!c.note.shareKey && R(c, "ADDITEM", "UPDATEITEM"), (c) => this.#txVote(c, "UNVOTE")),
+			E("SUGGESTITEM",      (c) => T(c, "SUGGESTITEM") && isSTK(c) && !!c.note.shareKey && !!c.details.agreement,     (c) => this.#txSuggest(c, "SUGGESTITEM")),
+			E("SUGGESTBUDGET",    (c) => T(c, "SUGGESTBUDGET") && isSTK(c) && !!c.note.shareKey && !!c.details.agreement,   (c) => this.#txSuggest(c, "SUGGESTBUDGET")),
+			E("EXECUTEBUDGET",    (c) => T(c, "EXECUTEBUDGET") && R(c, "SUGGESTBUDGET"),               (c) => this.#txHandleExecuteBudget(c)),
+
+			E("ADVERT",           (c) => T(c, "ADVERT") && isCRD(c) && !!(c.details.agreement && c.details.agreement.advertID), (c) => this.#txHandleAdvert(c)),
+			E("VIEWADVERT",       (c) => T(c, "VIEWADVERT") && R(c, "ADVERT"),                         (c) => this.#txAdvertPayout(c, "VIEWADVERT")),
+			E("PUBLISHADVERT",    (c) => T(c, "PUBLISHADVERT") && R(c, "ADVERT"),                      (c) => this.#txAdvertPayout(c, "PUBLISHADVERT")),
+
+			E("SPLIT",            (c) => T(c, "SPLIT") && !!this.#splitNote,                           (c) => this.#txHandleSplit(c)),
+			E("MERGE",            (c) => T(c, "MERGE") && (R(c, "SPLIT") || !!(this.mergeNoted && this.mergeNoted.block)), (c) => this.#txHandleMerge(c)),
+
+			E("EXCHANGE",         (c) => T(c, "EXCHANGE") && R(c, "EXCHANGE") && c.response.exchangeSide === "sell" && this.#isExchangeMarketMining, (c) => this.#txHandleExchangeBuy(c)),
+			E("EXCHANGE",         (c) => T(c, "EXCHANGE") && !!c.details.buyCredit,                    (c) => this.#txHandleExchangeSell(c)),
+
+			E("CREDIT",           (c) => T(c, "CREDIT") && !!c.details.agreement,                      (c) => this.#txHandleCredit(c)),
+			E("GETCREDIT",        (c) => T(c, "GETCREDIT") && R(c, "CREDIT"),                          (c) => this.#txHandleGetCredit(c)),
+		];
+		return this.#txRegistry;
 	}
 	
 	
+	
 	// ──────────────────────────────────────────────────────────────────────────
+	
+	
 	// #txDispatch — pick a handler for this ctx. First match wins.
+	
+	
+	
+	
+	
+	
+	
+	
 	// Validates the declared `requires` fields so partial migrations fail loudly.
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txDispatch(ctx) {
@@ -35552,13 +33851,12 @@ static Base64 = {
 	}
 	
 	
-	static async generateScriptbillTransactionBlock(details = false, note = false, response = false) {
-		if (details && details.transType && this.#txMigrated.has(details.transType)) {
-			
-			return this.#txGenerate(details, note, response);
+		static async generateScriptbillTransactionBlock(details = false, note = false, response = false) {
+			const type = details && details.transType;
+			const legacyExecute = type === "EXECUTEBUDGET" && (!response || response.transType !== "SUGGESTBUDGET");
+			if (type && this.#txMigrated.has(type) && !legacyExecute) return this.#txGenerate(details, note, response);
+			return this.#generateScriptbillTransactionBlockLegacy(details, note, response);
 		}
-		return this.#generateScriptbillTransactionBlockLegacy(details, note, response);
-	}
 	
 	
 	static timeToString( time = 1000, date = false ){
@@ -37423,51 +35721,23 @@ static Base64 = {
 					return false;
 				});
 			}
-			else if(type.toLowerCase() == "socket"){
-				let client;
-				if( ! this.#note || ! this.#note.noteType )
-					client = this.createClient();
-
-				else {
-					let exchangeNote = await this.getCurrentExchangeNote(this.#note.noteType );
-
-					if(! exchangeNote ){
-						client = this.createClient();
-					} else {
-						client = this.createClient(false, exchangeNote.noteServer, exchangeNote.noteKey );
-					}
+			else if (type.toLowerCase() == "socket") {
+				let client = this.createClient();
+				if (this.#note && this.#note.noteType) {
+					const ex = await this.getCurrentExchangeNote(this.#note.noteType).catch(() => null);
+					if (ex && ex.noteServer && ex.noteKey) client = this.#clientFor(ex.noteServer, ex.noteKey) || client;
 				}
-				if(typeof data == "object" && typeof key == "object" && data.length && key.length && data.length == key.length ){
-					
-
-					const datas = await Promise.all(data.map( async (dat,  x)=>{
-						//console.log("key: ", key[x], key[x].toLowerCase() )
-						const {data: datad} 	= await client
-											.from("block")
-											.select("*")
-											.eq(key[x].toLowerCase(), dat)
-											.limit(limit)
-						return datad;
-					}))
-					return datas.reduce((all, dat, x)=>{
-						if(! all ) all  = [];
-
-						if(! dat ) return all;
-
-						return all.concat(typeof dat == "object" && dat.length ? dat : [dat])
-					})
-					
-				} else {
-					data = typeof data == "object" && data.length ? data[0] : data;
-					key = typeof key == "object" && key.length ? key[0] : key;
-					const {data:datad}  = await client
-						.from("blocks")
-						.select("*")
-						.eq(key.toLowerCase(), data)
-						.limit(limit)
-						return datad?.length == 1 ?  datad[0]:datad;
-				}
-				
+				if (!client) return null;
+				const OPS  = { equal: "eq", greater: "gt", "greater-equal": "gte", lesser: "lt", "lesser-equal": "lte" };
+				const keys = Array.isArray(key) ? key : [key];
+				const vals = Array.isArray(data) ? data : [data];
+				let q = client.from("blocks").select("*");
+				if (keys.length === 2 && keys[1] === "type") q = q[OPS[vals[1]] || "eq"](keys[0], vals[0]);
+				else keys.forEach((k, i) => { q = q.eq(k, vals[i]); });
+				const { data: rows, error } = await q.limit(limit);
+				if (error) { this.errorMessage("getData: " + error.message); return null; }
+				const out = (rows || []).map((r) => (r && r.raw) ? r.raw : r);
+				return out.length === 1 ? out[0] : out;
 			}
 		} catch(e){
 			this.errorMessage(e.toString());
@@ -37515,7 +35785,9 @@ static Base64 = {
 			{ key: "agreeID",        prop: "agreeID",        index: "agreeID",        field: "agreeID",    store: "agreements" },
 			{ key: "productBlockID", prop: "productBlockID", index: "productBlockID", field: "productBlockID" },
 			{ key: "exBlockID",      prop: "exBlockID",      index: "exBlockID",      field: "exBlockID" },
-			{ key: "walletHASH",     prop: "walletHASH",     index: "walletHASH",     field: "walletHASH" }
+			{ key: "walletHASH",     prop: "walletHASH",     index: "walletHASH",     field: "walletHASH" },
+			{ key: "nextBlockID",    prop: "nextBlockID",    index: "nextBlockID",    field: "nextBlockID" },
+			{ key: "splitOf",        prop: "splitOf",        index: "splitOf",        field: "splitOf" },
 		];
 
 		const OPERATORS = { ">": "greater", "=": "equal", ">=": "greater-equal", "<": "lesser", "<=": "lesser-equal" };
@@ -38735,7 +37007,7 @@ static Base64 = {
 			//this shows the budget creator has not set the appropraite stockID for hisssssssssssssssssssssssssss budget
 			//the SBSTK is a Scriptbank stock id and it's the default stock id On
 			//the budget config handler.
-			if( ! budgetConfig.stockID || budgetConfig.budgetType == 'business'){
+			/*if( ! budgetConfig.stockID || budgetConfig.budgetType == 'business'){
 				if( budgetConfig.budgetType == 'business' )
 					budgetConfig.stockID = this.randomStringFromTime(12) + "STK";
 				
@@ -38757,7 +37029,10 @@ static Base64 = {
 			
 			else if( budgetConfig.stockID && budgetConfig.budgetType == "personal" ){
 				budgetConfig.stockID = "";
-			}
+			} */
+			const stockID = await this.#resolveStockID(budgetConfig, note);
+			if (stockID === false) return false;
+			budgetConfig.stockID = stockID;
 			
 			if( budgetConfig.stockID && budgetConfig.budgetType != "personal" && ( budgetConfig.stockID.lastIndexOf("STK") != 3 ||budgetConfig.stockID.lastIndexOf("CRD") != 3 ) ){
 				if( budgetConfig.budgetType == 'business' )
@@ -39102,6 +37377,10 @@ static Base64 = {
 			console.error(e);
 			return false;
 		}		
+	}
+
+	static __runInvest(){
+		this.#autoInvestScriptbillBudget();
 	}
 	
 	static async getBudgetBlocks(){
