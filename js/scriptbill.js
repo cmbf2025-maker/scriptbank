@@ -48,7 +48,20 @@
 	static #passwordKey = false;
 	
 	static schema      = `
-		-- ============================================================
+		-- Drop all project tables
+DROP TABLE IF EXISTS
+    public.agreements,
+    public.adverts,
+    public.products,
+    public.budgets,
+    public.blocks,
+    public.notes
+CASCADE;
+
+-- Drop the trigger function
+DROP FUNCTION IF EXISTS public.set_updated_at() CASCADE;
+
+-- ============================================================
 -- BLOCKS TABLE
 -- ============================================================
 
@@ -88,8 +101,9 @@ CREATE TABLE IF NOT EXISTS public.blocks (
     "splitID"                 TEXT,
 
     -- Wallet fields
-    "walletHASH"              TEXT,
-    "formerWalletHASH"        TEXT,
+    "walletHASH"              TEXT UNIQUE NULL,
+    "formerWalletHASH"        TEXT UNIQUE NULL,
+	"nextWalletHASH"          TEXT UNIQUE NULL,
     "walletSign"              TEXT,
 
     -- Block keys / signatures
@@ -118,27 +132,35 @@ CREATE TABLE IF NOT EXISTS public.blocks (
 
     -- Exchange note fields
     "exchangeNote"            JSONB,
-    "exBlockID"               TEXT UNIQUE,
-    "exNextBlockID"           TEXT UNIQUE,
-    "exFormerBlockID"         TEXT UNIQUE,
+    "exBlockID"               TEXT UNIQUE NULL,
+    "exNextBlockID"           TEXT UNIQUE NULL,
+    "exFormerBlockID"         TEXT UNIQUE NULL,
 
     -- Product block chain fields
-    "productBlockID"          TEXT UNIQUE,
-    "productNextBlockID"      TEXT UNIQUE,
-    "productFormerBlockID"    TEXT UNIQUE,
+    "productBlockID"          TEXT UNIQUE NULL,
+    "productNextBlockID"      TEXT UNIQUE NULL,
+    "productFormerBlockID"    TEXT UNIQUE NULL,
 
+	  "data" 					          JSONB NULL,
+	  "raw"					            JSONB NULL,
     "created_at"              TIMESTAMPTZ DEFAULT NOW(),
     "updated_at"              TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_blocks_block_id            ON public.blocks(blockID);
-CREATE INDEX IF NOT EXISTS idx_blocks_former_block_id     ON public.blocks(formerBlockID);
-CREATE INDEX IF NOT EXISTS idx_blocks_next_block_id       ON public.blocks(nextBlockID);
-CREATE INDEX IF NOT EXISTS idx_blocks_trans_type          ON public.blocks(transType);
-CREATE INDEX IF NOT EXISTS idx_blocks_budget_id           ON public.blocks(budgetID);
-CREATE INDEX IF NOT EXISTS idx_blocks_product_id          ON public.blocks(productID);
+CREATE INDEX IF NOT EXISTS idx_blocks_block_id            ON public.blocks("blockID");
+CREATE INDEX IF NOT EXISTS idx_blocks_former_block_id     ON public.blocks("formerBlockID");
+CREATE INDEX IF NOT EXISTS idx_blocks_next_block_id       ON public.blocks("nextBlockID");
+CREATE INDEX IF NOT EXISTS idx_blocks_trans_type          ON public.blocks("transType");
+CREATE INDEX IF NOT EXISTS idx_blocks_budget_id           ON public.blocks("budgetID");
+CREATE INDEX IF NOT EXISTS idx_blocks_product_id          ON public.blocks("productID");
 CREATE INDEX IF NOT EXISTS idx_blocks_recipient           ON public.blocks(recipient);
-CREATE INDEX IF NOT EXISTS idx_blocks_reference_id        ON public.blocks(referenceID);
+CREATE INDEX IF NOT EXISTS idx_blocks_reference_id        ON public.blocks("referenceID");
+CREATE INDEX IF NOT EXISTS idx_blocks_wallet_hash            ON public.blocks("walletHASH");
+CREATE INDEX IF NOT EXISTS idx_blocks_former_wallet_hash    ON public.blocks("formerWalletHASH");
+CREATE INDEX IF NOT EXISTS idx_blocks_next_wallet_hash       ON public.blocks("nextWalletHASH");
+CREATE INDEX IF NOT EXISTS idx_blocks_ex_id            		ON public.blocks("exBlockID");
+CREATE INDEX IF NOT EXISTS idx_blocks_former_ex_id    		ON public.blocks("exFormerBlockID");
+CREATE INDEX IF NOT EXISTS idx_blocks_next_ex_id       		ON public.blocks("exNextBlockID");
 
 -- ============================================================
 -- BUDGETS TABLE
@@ -147,7 +169,7 @@ CREATE TABLE IF NOT EXISTS public.budgets (
     id                      BIGSERIAL PRIMARY KEY,
     
     -- Links back to the block that created it
-    blockID                TEXT REFERENCES public.blocks(blockID) ON DELETE CASCADE,
+    "blockID"                TEXT REFERENCES public.blocks("blockID") ON DELETE CASCADE,
     
     name                    TEXT,
     value                   NUMERIC DEFAULT 0,
@@ -177,7 +199,7 @@ CREATE TABLE IF NOT EXISTS public.budgets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_budgets_budgetID  ON public.budgets("budgetID");
-CREATE INDEX IF NOT EXISTS idx_budgets_block_id  ON public.budgets(blockID);
+CREATE INDEX IF NOT EXISTS idx_budgets_block_id  ON public.budgets("blockID");
 
 -- ============================================================
 -- PRODUCTS TABLE
@@ -185,8 +207,8 @@ CREATE INDEX IF NOT EXISTS idx_budgets_block_id  ON public.budgets(blockID);
 CREATE TABLE IF NOT EXISTS public.products (
     id                      BIGSERIAL PRIMARY KEY,
     
-    blockID                TEXT REFERENCES public.blocks(blockID) ON DELETE CASCADE,
-    productID 				TEXT UNIQUE,
+    "blockID"                TEXT REFERENCES public.blocks("blockID") ON DELETE CASCADE,
+    "productID" 				TEXT UNIQUE,
     value                   NUMERIC DEFAULT 0,
     units                   INTEGER DEFAULT 1,
     "totalUnits"            INTEGER DEFAULT 0,
@@ -202,7 +224,7 @@ CREATE TABLE IF NOT EXISTS public.products (
     created_at              TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_products_block_id   ON public.products(blockID);
+CREATE INDEX IF NOT EXISTS idx_products_block_id   ON public.products("blockID");
 CREATE INDEX IF NOT EXISTS idx_products_budgetID   ON public.products("budgetID");
 CREATE INDEX IF NOT EXISTS idx_products_name       ON public.products(name);
 
@@ -212,7 +234,7 @@ CREATE INDEX IF NOT EXISTS idx_products_name       ON public.products(name);
 CREATE TABLE IF NOT EXISTS public.adverts (
     id                      BIGSERIAL PRIMARY KEY,
     
-    blockID                TEXT REFERENCES public.blocks(blockID) ON DELETE CASCADE,
+    "blockID"                TEXT REFERENCES public.blocks("blockID") ON DELETE CASCADE,
     
     "advertID"              TEXT UNIQUE,
     "productID"             TEXT,
@@ -229,7 +251,7 @@ CREATE TABLE IF NOT EXISTS public.adverts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_adverts_advertID   ON public.adverts("advertID");
-CREATE INDEX IF NOT EXISTS idx_adverts_block_id   ON public.adverts(blockID);
+CREATE INDEX IF NOT EXISTS idx_adverts_block_id   ON public.adverts("blockID");
 CREATE INDEX IF NOT EXISTS idx_adverts_productID  ON public.adverts("productID");
 
 -- ============================================================
@@ -238,7 +260,7 @@ CREATE INDEX IF NOT EXISTS idx_adverts_productID  ON public.adverts("productID")
 CREATE TABLE IF NOT EXISTS public.agreements (
     id                      BIGSERIAL PRIMARY KEY,
     
-    blockID                TEXT REFERENCES public.blocks(blockID) ON DELETE CASCADE,
+    "blockID"                TEXT REFERENCES public.blocks("blockID") ON DELETE CASCADE,
     
     "agreeID"               TEXT UNIQUE,
     "agreeSign"             TEXT,
@@ -248,19 +270,19 @@ CREATE TABLE IF NOT EXISTS public.agreements (
     "senderKey"             TEXT,
     "recieverID"            TEXT,
     "recieverKey"           TEXT,
-    "maxExecTime"           TIMESTAMPTZ,
+    "maxExecTime"           TEXT,
     "agreeType"             TEXT,
-    "ExecTime"              TIMESTAMPTZ,
+    "ExecTime"              TEXT,
     value                   NUMERIC DEFAULT 0,
     "isPeriodic"            BOOLEAN DEFAULT FALSE,
     times                   INTEGER,
-    "payTime"               TIMESTAMPTZ,
+    "payTime"               TEXT,
     "payPeriod"             NUMERIC,
     "delayInterest"         NUMERIC,
     "interestType"          TEXT,
     "interestSpread"        NUMERIC,
     "interestRate"          NUMERIC,
-    "timeStamp"             TIMESTAMPTZ,
+    "timeStamp"             TEXT,
     "realNonce"             TEXT,
     "recieverSign"          TEXT,
     "quoteID"               TEXT,
@@ -270,9 +292,25 @@ CREATE TABLE IF NOT EXISTS public.agreements (
 );
 
 CREATE INDEX IF NOT EXISTS idx_agreements_agreeID      ON public.agreements("agreeID");
-CREATE INDEX IF NOT EXISTS idx_agreements_block_id      ON public.agreements(blockID);
+CREATE INDEX IF NOT EXISTS idx_agreements_block_id      ON public.agreements("blockID");
 CREATE INDEX IF NOT EXISTS idx_agreements_senderID     ON public.agreements("senderID");
 CREATE INDEX IF NOT EXISTS idx_agreements_recieverID   ON public.agreements("recieverID");
+
+
+-- ============================================================
+-- NOTES TABLE
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.notes (
+    id                      BIGSERIAL PRIMARY KEY,
+    
+    "noteAddress"           TEXT UNIQUE,
+    "walletHash"             TEXT UNIQUE,
+    "data"              		JSONB,
+    
+    created_at              TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_noteAddress   ON public.notes("noteAddress");
 
 -- ============================================================
 -- TRIGGER: auto-update updated_at on blocks
@@ -306,7 +344,35 @@ CREATE POLICY "budgets_all"     ON public.budgets     FOR ALL USING (true) WITH 
 CREATE POLICY "products_all"    ON public.products    FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "adverts_all"     ON public.adverts     FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "notes_all"       ON public.notes       FOR ALL USING (true) WITH CHECK (true);
 	`;
+
+	/**
+	 * ALTER TABLE public.blocks ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "blocks_owner_access"
+ON public.blocks
+FOR ALL
+TO authenticated
+
+USING (
+    EXISTS (
+        SELECT 1
+        FROM public.notes n
+        WHERE n.user_id = auth.uid()
+        AND n."walletHash" = public.blocks."walletHASH"
+    )
+)
+
+WITH CHECK (
+    EXISTS (
+        SELECT 1
+        FROM public.notes n
+        WHERE n.user_id = auth.uid()
+        AND n."walletHash" = public.blocks."walletHASH"
+    )
+);
+	 */
 	
 	//the private key of the current note.
 	static #noteSecret  = false;
@@ -5558,6 +5624,8 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 			
 			if( currentNote.transTime < persistentNote.transTime && currentNote.noteAddress == persistentNote.noteAddress )
 				currentNote 		= JSON.parse( JSON.stringify( persistentNote ));
+
+			console.log("currentNote", currentNote );
 			
 			var string 		= 	this.#password;
 			let note 			= Object.assign( this.#note ?? {} );
@@ -6248,7 +6316,9 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 						//assign the appropraite ranking for the user for logging in his note.
 						this.scriptbillAssignRanks();
 						this.walletID 	= this.#note.walletID;						
-						return await this.saveNote( this.#note );
+						const saved = await this.saveNote( this.#note );
+						this.startPeerNetwork().catch((e)=> console.error(e));
+						return saved;
 						
 						
 						//return await this.setCurrentNote();
@@ -6358,6 +6428,7 @@ CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH 
 					
 					//await //this.shareData();				
 					await this.saveNote( this.#note );
+					this.startPeerNetwork().catch((e) => console.error(e) );
 					return this.s.currentNote;
 				}
 			} /* if( ! this.walletID && this.alertDetails ){
@@ -12057,6 +12128,14 @@ static Base64 = {
 			console.log("[saveBlock] Supabase URL:", client.supabaseUrl ?? client.rest?.url ?? "unknown");
 			console.log("[saveBlock] blockID:", block.blockID);
 
+			const { data: prevRows } = await client.from("blocks").select("raw").eq("blockID", block.blockID).limit(1);
+			const prevRaw = prevRows && prevRows[0] && prevRows[0].raw;
+			const rawOut = prevRaw ? {
+			...block,
+			data: this.#p2pNewerData(prevRaw.data, block.data),
+			witnesses: ((prevRaw.witnesses || []).length >= (block.witnesses || []).length) ? prevRaw.witnesses : block.witnesses,
+			} : block;
+
 			// ============================================================
 			// 1. BLOCKS  (match on blockID, productBlockID or exBlockID)
 			// ============================================================
@@ -12107,7 +12186,7 @@ static Base64 = {
 				"productBlockID"        : nz(block.productBlockID),
 				"productNextBlockID"    : nz(block.productNextBlockID),
 				"productFormerBlockID"  : nz(block.productFormerBlockID),
-				"raw"					: block
+				"raw"					: rawOut
 			};
 
 			// Priority order: blockID, then productBlockID (if present), then exBlockID
@@ -16419,6 +16498,7 @@ static Base64 = {
 			
 			
 			if( this.#note ){
+				this.stopPeerNetwork();
 				this.#note.block = this.l[ this.#note.noteAddress + "_current_block" ] ? this.l[ this.#note.noteAddress + "_current_block" ] : await this.getTransBlock(1,{blockID:this.#note.blockID});
 				
 				if( this.#note.block && this.#note.block.length && typeof this.#note.block == "object" )
@@ -19548,10 +19628,34 @@ static Base64 = {
 	}
 
 	static #noteServers = {
-
+		"CADCRD" : {
+			url:"https://pgppduxwxpvqbivxtsce.supabase.co",
+			key:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBncHBkdXh3eHB2cWJpdnh0c2NlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU0OTM5OTgsImV4cCI6MjExMTA2OTk5OH0.dSU0vFFgI91WsUvXnugWc9eIuNESrtF0t4JoUFQQVas"
+		},
+		"NGNCRD": {
+			url:"https://vqbbepojwyaojyboazrt.supabase.co",
+			key:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZxYmJlcG9qd3lhb2p5Ym9henJ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyMjMzMzIsImV4cCI6MjA4NTc5OTMzMn0.RUq-VICBBiOEHLDcN135isAFtoqlCVFxMvDJc5kny3k"
+		},
+		"ZARCRD" : {
+			url:"https://teufawjzlqqqwfswjjbm.supabase.co",
+			key:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRldWZhd2p6bHFxcXdmc3dqamJtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2MDgxMjIsImV4cCI6MjExMTE4NDEyMn0.s9cVrG_44qPQQ76V9NKLksL-TDjgkTj8TAbLCdFIPNc"
+		},
+		"USDCRD" : {
+			url: "https://ynoyfdizxtezvhjoizme.supabase.co",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlub3lmZGl6eHRlenZoam9pem1lIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1MTEyNDAsImV4cCI6MjExMTA4NzI0MH0.4zBazyr9NZ4geYuRahvUQ9xbjfoTiSLtqEnfP522W4M"
+		},
+		"EURCRD" : {
+			url: "https://eyskdnzftzoucvrmjkst.supabase.co",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV5c2tkbnpmdHpvdWN2cm1qa3N0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU5NzQ3NDYsImV4cCI6MjEwMTU1MDc0Nn0.MkiDMDLbcrkKKiqY0x7Y4VoFd5hBu-c_PxxxfIGSwwM"
+		},
+		"GBPCRD" : {
+			url:"https://oyyatdqtmmmvatnqkloe.supabase.co",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im95eWF0ZHF0bW1tdmF0bnFrbG9lIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM3Nzk5ODgsImV4cCI6MjA4OTM1NTk4OH0.BbdBg7NXKWLWCYbTaZ6GZI-v-37z3WMqF7AA29-4nMI"
+		}
 	};
 
 	static async getNoteServers(type){
+		if( this.#noteServers[type] ) return this.#noteServers[type];
 		return {
 			url : "https://svtbqnysmjffbstuotwd.supabase.co",
 			key : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN2dGJxbnlzbWpmZmJzdHVvdHdkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM2OTE4NDcsImV4cCI6MjA3OTI2Nzg0N30.5DTPDygrRnQDW5W-NadS7cYr_PmQuVGC5K8BXWBsqtQ"
@@ -19835,7 +19939,7 @@ static Base64 = {
 					this.#note 						= JSON.parse( JSON.stringify( note ));
 					let budget  					= await this.createScriptbillBudget( agreement, note );
 					//pick the latest note definition from cache.
-					this.#note 						= await this.#getCurrentNote();
+					
 					//console.log( budget, JSON.stringify( budget ));
 					//await this.createAlert("Check Budget");
 										
@@ -19858,6 +19962,7 @@ static Base64 = {
 					console.log(`budget block`, budget);
 					if( budget && budget.blockID && budget.transType && budget.transType == "CREATEBUDGET" ){
 						this.#note 						= JSON.parse( JSON.stringify( note ));
+						this.#note 						= await this.#getCurrentNote();
 						this.storeUserBlock(budget);
 						this.defaultBlock.exBlockID 		= budget.blockID;
 						this.defaultBlock.exFormerBlockID 	= budget.formerBlockID;
@@ -28057,6 +28162,7 @@ static Base64 = {
 			return false;
 		}
 		await this.saveNote(ctx.note);
+		this.announceBlock( block ).catch((e) => console.error(e));
 		try { await this.#txAfterCommit(ctx, block); } catch (e) { console.error(e); }
 		return block;
 	}
@@ -28122,6 +28228,378 @@ static Base64 = {
 			const client = this.createClient();
 			if (client) await client.from("blocks").update({ raw: { ...response, witnesses } }).eq("blockID", response.blockID);
 		} catch (e) { console.error(e); }
+	}
+
+	// ═══════════════════════════ PEER NETWORK ═══════════════════════════
+	static #P2P_MAX_PEERS  = 100;
+	static #P2P_TTL_MS     = 10 * 60 * 1000;   // ignore peer records older than this
+	static #P2P_SIGNAL_MS  = 2 * 60 * 1000;    // offers and answers expire after this
+	static #P2P_CHUNK      = 15000;            // keep each data-channel message under 16 KB
+	static #P2P_MAX_HOPS   = 3;
+	static #P2P_ICE        = [
+		{ urls: "stun:stun.l.google.com:19302" },
+		{ urls: "stun:stun1.l.google.com:19302" },
+		// add a TURN server here for users behind mobile-network NAT
+	];
+
+	static #p2pPeers         = new Map();   // peerID -> { pc, dc, state, rx, rate, created }
+	static #p2pSeen          = new Set();   // blockIDs already handled
+	static #p2pHandledOffers = new Set();
+	static #p2pVerified      = new Map();   // cache of checked rtc signatures
+	static #p2pTimer         = null;
+	static #p2pRtc           = null;        // what we publish in our latest block's data.rtc
+
+	static #p2pID() {
+		if (!/^[0-9a-f]{24}$/.test(this.s.p2pPeerID || "")) {
+			this.s.p2pPeerID = Array.from(crypto.getRandomValues(new Uint8Array(12)),
+				(b) => b.toString(16).padStart(2, "0")).join("");
+		}
+		return this.s.p2pPeerID;
+	}
+
+	static #p2pRoom() { return this.#p2pPeers.size < this.#P2P_MAX_PEERS; }
+
+	static #p2pNewerData(a, b) {
+		const t = (d) => (d && d.rtc && Number(d.rtc.time)) || 0;
+		return t(a) >= t(b) ? (a ?? b) : b;
+	}
+
+	// ── public API ──
+	static async shareMyBlocks({ limit = 200, peers = true } = {}) {
+		if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
+		if (!this.#note) {
+			this.errorMessage("Log in a note to share its blocks.");
+			return { uploaded: 0, failed: 0, peers: 0 };
+		}
+		const blocks = await this.#p2pOwnBlocks(limit);
+
+		const clients = [this.createClient()];
+		const ex = await this.getCurrentExchangeNote(this.#note.noteType).catch(() => null);
+		const exClient = ex && ex.noteServer && ex.noteKey ? this.#clientFor(ex.noteServer, ex.noteKey) : null;
+		if (exClient) clients.push(exClient);
+
+		let uploaded = 0, failed = 0;
+		for (const b of blocks) {
+			if (this.isRejectedBlock(b.blockID)) continue;
+			let ok = false;
+			for (const c of clients.filter(Boolean)) {
+				try { if (await this.saveBlock(b, c)) ok = true; } catch (e) { console.error(e); }
+			}
+			ok ? uploaded++ : failed++;
+			this.#p2pSeen.add(b.blockID);
+		}
+
+		let sent = 0;
+		if (peers) {
+			for (let i = 0; i < blocks.length; i += 20) sent = Math.max(sent, this.#p2pGossip(blocks.slice(i, i + 20), null, 0));
+		}
+		return { uploaded, failed, peers: sent };
+	}
+
+	static async startPeerNetwork({ intervalMs = 20000 } = {}) {
+		if (typeof RTCPeerConnection === "undefined") { this.errorMessage("WebRTC is not available in this browser."); return false; }
+		if (this.#p2pTimer) return true;
+		await this.shareMyBlocks({ peers: false });
+		const tick = async () => { try { await this.#p2pTick(); } catch (e) { console.error(e); } };
+		await tick();
+		this.#p2pTimer = setInterval(tick, Math.max(5000, intervalMs));
+		return true;
+	}
+
+	static stopPeerNetwork() {
+		clearInterval(this.#p2pTimer);
+		this.#p2pTimer = null;
+		for (const id of [...this.#p2pPeers.keys()]) this.#p2pDrop(id);
+		this.#p2pRtc = null;
+	}
+
+	static peerCount() {
+		return [...this.#p2pPeers.values()].filter((p) => p.state === "open").length;
+	}
+
+	// Call after this note creates a block: moves the rtc record to the new block and pushes the block to peers.
+	static async announceBlock(block) {
+		if (!this.#p2pTimer || !block || !block.blockID) return;
+		this.#p2pSeen.add(block.blockID);
+		await this.#p2pPublish();
+		this.#p2pGossip([block], null, 0);
+	}
+
+	// ── local blocks ──
+	static async #p2pOwnBlocks(limit) {
+		const list = (await this.getNoteTransactions()) || [];
+		const cur = this.#note && this.l[this.#note.noteAddress + "_current_block"];
+		if (cur) { try { list.push(JSON.parse(cur)); } catch (_) {} }
+		const map = new Map();
+		for (const b of list) if (b && typeof b === "object" && b.blockID && b.transType) map.set(b.blockID, b);
+		return [...map.values()].sort((a, b) => this.#n(a.transTime) - this.#n(b.transTime)).slice(-limit);
+	}
+
+	static async #p2pMyBlock() {
+		const note = this.#note;
+		if (!note || !note.blockID) return null;
+		try {
+			const cur = JSON.parse(this.l[note.noteAddress + "_current_block"] || "null");
+			if (cur && cur.blockID === note.blockID) return cur;
+		} catch (_) {}
+		const b = await this.resolvePersistentData(note.blockID).catch(() => null);
+		if (b && b.blockID) return b;
+		return (await this.getTransBlock(1, { blockID: note.blockID }))[0] || null;
+	}
+
+	// ── signalling through block.data ──
+	static async #p2pPublish() {
+		const note = this.#note;
+		const block = await this.#p2pMyBlock();
+		const client = this.createClient();
+		if (!note || !block || !note.blockKey || !client) return false;
+		if ((await this.#publicKeyOf(note.blockKey)) !== block.blockKey) return false;   // only the latest block can carry it
+
+		const now = Date.now();
+		const rtc = this.#p2pRtc || { offers: {}, answers: {} };
+		for (const box of [rtc.offers, rtc.answers]) {
+			for (const k of Object.keys(box)) if (now - box[k].time > this.#P2P_SIGNAL_MS) delete box[k];
+		}
+		rtc.peerID = this.#p2pID();
+		rtc.time = now;
+		rtc.v = 1;
+		this.#p2pRtc = rtc;
+
+		const data = { ...(block.data && typeof block.data === "object" && !Array.isArray(block.data) ? block.data : {}), rtc };
+		data.rtcSign = await this.Sign(note.blockKey, this.#canon(rtc));
+		if (!data.rtcSign) return false;
+
+		const { data: rows } = await client.from("blocks").select("raw").eq("blockID", block.blockID).limit(1);
+		if (!rows || !rows.length) await this.saveBlock(block, client);
+		const base = (rows && rows[0] && rows[0].raw) || block;
+		const raw = { ...base, data };
+
+		let { error } = await client.from("blocks").update({ raw, data }).eq("blockID", block.blockID);
+		if (error && /data/i.test(error.message || "")) {
+			({ error } = await client.from("blocks").update({ raw }).eq("blockID", block.blockID));   // no separate data column
+		}
+		if (error) { this.errorMessage("Peer network: could not publish connection data: " + error.message); return false; }
+
+		block.data = data;
+		this.l[note.noteAddress + "_current_block"] = JSON.stringify(block);
+		return true;
+	}
+
+	static async #p2pReadRtc(raw) {
+		const d = raw && raw.data;
+		const rtc = d && d.rtc;
+		if (!rtc || !d.rtcSign || typeof raw.blockKey !== "string" || !/^[0-9a-f]{24}$/.test(rtc.peerID || "")) return null;
+		if (this.isRejectedBlock(raw.blockID)) return null;
+
+		const cacheKey = raw.blockID + "|" + d.rtcSign;
+		if (this.#p2pVerified.has(cacheKey)) return this.#p2pVerified.get(cacheKey);
+		const ok = await this.Verify(d.rtcSign, raw.blockKey, this.#canon(rtc));
+		const out = ok ? rtc : null;
+		this.#p2pVerified.set(cacheKey, out);
+		if (this.#p2pVerified.size > 2000) this.#p2pVerified.clear();
+		return out;
+	}
+
+	static async #p2pTick() {
+		if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
+		const client = this.createClient();
+		if (!this.#note || !client) return;
+		if (!this.#p2pRtc) this.#p2pRtc = { offers: {}, answers: {} };
+
+		const me = this.#p2pID();
+		const now = Date.now();
+		for (const [id, p] of this.#p2pPeers) {
+			if (p.state !== "open" && now - p.created > this.#P2P_SIGNAL_MS) this.#p2pDrop(id);
+			for (const [cid, buf] of p.rx) if (now - buf.time > 60000) p.rx.delete(cid);
+		}
+		if (this.#p2pHandledOffers.size > 5000) this.#p2pHandledOffers.clear();
+
+		const { data: rows, error } = await client.from("blocks").select("raw")
+			.not("raw->data->rtc", "is", null)
+			.gte("raw->data->rtc->>time", String(now - this.#P2P_TTL_MS))
+			.order("transTime", { ascending: false })
+			.limit(300);
+		if (error) { this.errorMessage("Peer network: " + error.message); return; }
+
+		const remotes = new Map();
+		for (const r of rows || []) {
+			const rtc = await this.#p2pReadRtc(r.raw);
+			if (!rtc || rtc.peerID === me) continue;
+			const prev = remotes.get(rtc.peerID);
+			if (!prev || this.#n(prev.time) < this.#n(rtc.time)) remotes.set(rtc.peerID, rtc);
+		}
+
+		let changed = !this.#p2pRtc.time || now - this.#p2pRtc.time > this.#P2P_TTL_MS / 2;   // keep our record fresh
+
+		for (const [id, rtc] of remotes) {
+			const peer = this.#p2pPeers.get(id);
+			const offer = rtc.offers && rtc.offers[me];
+			const answer = rtc.answers && rtc.answers[me];
+
+			// someone offered to connect to us
+			if (offer && typeof offer.sdp === "string" && now - this.#n(offer.time) < this.#P2P_SIGNAL_MS &&
+				!this.#p2pHandledOffers.has(id + "|" + offer.time) && (!peer || peer.state !== "open") &&
+				(peer || this.#p2pRoom())) {
+				this.#p2pHandledOffers.add(id + "|" + offer.time);
+				try { await this.#p2pAnswer(id, offer.sdp); changed = true; } catch (e) { this.#p2pDrop(id); }
+				continue;
+			}
+
+			// someone answered our offer
+			if (answer && typeof answer.sdp === "string" && peer && peer.state === "offered") {
+				try {
+					await peer.pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+					peer.state = "connecting";
+					delete this.#p2pRtc.offers[id];
+					changed = true;
+				} catch (e) { this.#p2pDrop(id); }
+				continue;
+			}
+
+			// new peer: the lower ID makes the offer
+			if (!peer && me < id && this.#p2pRoom()) {
+				try { await this.#p2pOffer(id); changed = true; } catch (e) { this.#p2pDrop(id); }
+			}
+		}
+
+		if (changed) await this.#p2pPublish();
+	}
+
+	// ── WebRTC ──
+	static #p2pNewPeer(peerID) {
+		const pc = new RTCPeerConnection({ iceServers: this.#P2P_ICE });
+		const peer = { pc, dc: null, state: "new", rx: new Map(), rate: [], created: Date.now() };
+		pc.onconnectionstatechange = () => {
+			if (["failed", "closed"].includes(pc.connectionState)) this.#p2pDrop(peerID);
+		};
+		pc.ondatachannel = (e) => this.#p2pWire(peerID, e.channel);
+		this.#p2pPeers.set(peerID, peer);
+		return peer;
+	}
+
+	static #p2pWire(peerID, dc) {
+		const peer = this.#p2pPeers.get(peerID);
+		if (!peer) { try { dc.close(); } catch (_) {} return; }
+		peer.dc = dc;
+		dc.onopen = () => {
+			peer.state = "open";
+			if (this.#p2pRtc) { delete this.#p2pRtc.offers[peerID]; delete this.#p2pRtc.answers[peerID]; }
+			this.#p2pSendOwn(peerID);
+		};
+		dc.onclose = () => this.#p2pDrop(peerID);
+		dc.onmessage = (e) => { this.#p2pOnMessage(peerID, e.data).catch((err) => console.error(err)); };
+	}
+
+	static async #p2pIceDone(pc, ms = 5000) {
+		if (pc.iceGatheringState === "complete") return;
+		await new Promise((resolve) => {
+			const t = setTimeout(resolve, ms);
+			pc.addEventListener("icegatheringstatechange", () => {
+				if (pc.iceGatheringState === "complete") { clearTimeout(t); resolve(); }
+			});
+		});
+	}
+
+	static async #p2pOffer(peerID) {
+		const peer = this.#p2pNewPeer(peerID);
+		this.#p2pWire(peerID, peer.pc.createDataChannel("scriptbill-blocks", { ordered: true }));
+		await peer.pc.setLocalDescription(await peer.pc.createOffer());
+		await this.#p2pIceDone(peer.pc);
+		peer.state = "offered";
+		this.#p2pRtc.offers[peerID] = { sdp: peer.pc.localDescription.sdp, time: Date.now() };
+	}
+
+	static async #p2pAnswer(peerID, sdp) {
+		this.#p2pDrop(peerID);
+		const peer = this.#p2pNewPeer(peerID);
+		await peer.pc.setRemoteDescription({ type: "offer", sdp });
+		await peer.pc.setLocalDescription(await peer.pc.createAnswer());
+		await this.#p2pIceDone(peer.pc);
+		peer.state = "answered";
+		this.#p2pRtc.answers[peerID] = { sdp: peer.pc.localDescription.sdp, time: Date.now() };
+	}
+
+	static #p2pDrop(peerID) {
+		const peer = this.#p2pPeers.get(peerID);
+		if (!peer) return;
+		this.#p2pPeers.delete(peerID);
+		try { peer.dc && peer.dc.close(); } catch (_) {}
+		try { peer.pc.close(); } catch (_) {}
+		if (this.#p2pRtc) { delete this.#p2pRtc.offers[peerID]; delete this.#p2pRtc.answers[peerID]; }
+	}
+
+	// ── messages ──
+	static #p2pSend(peerID, obj) {
+		const peer = this.#p2pPeers.get(peerID);
+		if (!peer || !peer.dc || peer.dc.readyState !== "open" || peer.dc.bufferedAmount > 1000000) return false;
+		const text = JSON.stringify(obj);
+		try {
+			if (text.length <= this.#P2P_CHUNK) { peer.dc.send(text); return true; }
+			const id = this.#txRandom(8);
+			const total = Math.ceil(text.length / this.#P2P_CHUNK);
+			if (total > 64) return false;
+			for (let i = 0; i < total; i++) {
+				peer.dc.send(JSON.stringify({ t: "chunk", id, i, total,
+					part: text.slice(i * this.#P2P_CHUNK, (i + 1) * this.#P2P_CHUNK) }));
+			}
+			return true;
+		} catch (_) { return false; }
+	}
+
+	static #p2pGossip(blocks, exceptPeer, hops) {
+		if (!blocks || !blocks.length) return 0;
+		let n = 0;
+		for (const [id, p] of this.#p2pPeers) {
+			if (id === exceptPeer || p.state !== "open") continue;
+			if (this.#p2pSend(id, { t: "blocks", hops, blocks })) n++;
+		}
+		return n;
+	}
+
+	static async #p2pSendOwn(peerID) {
+		const blocks = await this.#p2pOwnBlocks(20);
+		if (blocks.length) this.#p2pSend(peerID, { t: "blocks", hops: 0, blocks });
+	}
+
+	static async #p2pOnMessage(peerID, raw) {
+		const peer = this.#p2pPeers.get(peerID);
+		if (!peer || typeof raw !== "string" || raw.length > this.#P2P_CHUNK + 1000) return;
+
+		const now = Date.now();
+		peer.rate = peer.rate.filter((t) => now - t < 10000);
+		if (peer.rate.length >= 200) return;   // at most 200 messages per 10 seconds per peer
+		peer.rate.push(now);
+
+		let msg;
+		try { msg = JSON.parse(raw); } catch (_) { return; }
+
+		if (msg && msg.t === "chunk") {
+			const total = parseInt(msg.total), i = parseInt(msg.i);
+			if (typeof msg.id !== "string" || !(total > 0 && total <= 64) || !(i >= 0 && i < total)) return;
+			if (!peer.rx.has(msg.id) && peer.rx.size >= 20) return;
+			const buf = peer.rx.get(msg.id) || { parts: [], got: 0, time: now };
+			if (buf.parts[i] === undefined) { buf.parts[i] = String(msg.part || ""); buf.got++; }
+			peer.rx.set(msg.id, buf);
+			if (buf.got < total) return;
+			peer.rx.delete(msg.id);
+			try { msg = JSON.parse(buf.parts.join("")); } catch (_) { return; }
+		}
+
+		if (msg && msg.t === "blocks" && Array.isArray(msg.blocks)) {
+			const hops = Math.max(0, parseInt(msg.hops) || 0);
+			for (const b of msg.blocks.slice(0, 50)) await this.#p2pAccept(b, peerID, hops);
+		}
+	}
+
+	static async #p2pAccept(block, fromPeer, hops) {
+		if (!block || typeof block !== "object" || Array.isArray(block) || typeof block.blockID !== "string") return;
+		if (this.#p2pSeen.has(block.blockID) || this.isRejectedBlock(block.blockID)) return;
+		this.#p2pSeen.add(block.blockID);
+		if (this.#p2pSeen.size > 20000) this.#p2pSeen.clear();
+
+		this.#noVerify = false;
+		const ok = await this.storeBlock(block, this.#note);   // verifies, then saves locally and to Supabase
+		if (ok && hops < this.#P2P_MAX_HOPS) this.#p2pGossip([block], fromPeer, hops + 1);
 	}
 
 	// Pay out the buy side of an EXCHANGE as the buy market's public note.
@@ -33373,6 +33851,7 @@ static Base64 = {
 
 		// ── governmental: the creating note IS the public exchange note ──
 		else if (type === "governmental") {
+			console.log('checking note: ', note, 'checking agreement: ', agreement );
 			if (note.noteType !== agreement.stockID) {
 				this.errorMessage(
 					"A governmental budget must be created by the public note of the new credit " +
@@ -33854,6 +34333,7 @@ static Base64 = {
 		static async generateScriptbillTransactionBlock(details = false, note = false, response = false) {
 			const type = details && details.transType;
 			const legacyExecute = type === "EXECUTEBUDGET" && (!response || response.transType !== "SUGGESTBUDGET");
+			console.log("running type: ", type );
 			if (type && this.#txMigrated.has(type) && !legacyExecute) return this.#txGenerate(details, note, response);
 			return this.#generateScriptbillTransactionBlockLegacy(details, note, response);
 		}
@@ -37039,7 +37519,7 @@ static Base64 = {
 					budgetConfig.stockID = this.randomStringFromTime(12) + "STK";
 				
 				else if( budgetConfig.budgetType == 'governmental' ){
-					budgetConfig.stockID = budgetConfig.stockID + "CRD";
+					budgetConfig.stockID = budgetConfig.stockID;
 					let block = await this.getTransBlock(1, {
 						noteType: budgetConfig.stockID
 					});
