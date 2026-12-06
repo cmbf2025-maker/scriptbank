@@ -9411,7 +9411,8 @@ if( location.href.includes( sellProduct )){
 
 						
 		fetch("/currencies.json").then( resp =>{ return resp.json(); } ).then( async result =>{
-			if(! note.budgetID && ! note.businesses && ! note.businesses.length && note.rankPref != "businessManager"){
+			if(! note.budgetID ){
+				if( ! note.businesses || ! note.businesses.length || note.rankPref != "businessManager")
 				await Scriptbill.createAlert(`You need a running Scriptbank Budget to create a Product in the Scriptbank Network`);
 
 				if( note.rankPref != "businessManager" )

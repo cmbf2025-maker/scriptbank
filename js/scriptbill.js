@@ -5073,7 +5073,7 @@ WITH CHECK (
 	static async #sealWithPassword(pw, obj) { return "pwd1." + await this.encrypt(JSON.stringify(obj), pw); }
 	static async #openWithPassword(pw, sealed) {
 		if (typeof sealed !== "string" || !sealed.startsWith("pwd1.")) return null;
-		const t = await this.decrypt(sealed.slice(5), pw);
+		const t = await await this.decrypt(sealed.slice(5), pw);
 		return this.isJsonable(t) ? JSON.parse(t) : null;
 	}
 
@@ -5523,7 +5523,7 @@ WITH CHECK (
 				let note 	= Object.assign(this.#note ?? {} );
 				this.#note 	= null;
 				//now let'this.s decrypt the note.
-				note 		= this.decrypt( debinarilize, await this.hashed( string ) );
+				note 		= await this.decrypt( debinarilize, await this.hashed( string ) );
 				this.#note 	= Object.assign( note );
 				//the note must be jsonable for to be sure it was correctly decrypted.
 				if( this.isJsonable( note ) ){
@@ -5649,88 +5649,7 @@ WITH CHECK (
 						return false;					
 					}
 					
-					if( window.navigator.onLine && this.#fiatCurrencies[ testType ] ){
-						let motherKeys 		= await this.#generateMotherKeys();
-						this.#currentNote					= JSON.parse( JSON.stringify( this.defaultBlock.exchangeNote ) );
-						this.#currentNote.noteType 			= currentNote.noteType;
-						this.#currentNote.withdrawAccount 	= {accountType: "BTC", accountDetails: this.#ScriptbankAccounts[ Math.round( Math.random() * this.#ScriptbankAccounts.length ) ]};
-						
-						//console.log( motherKeys );
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( motherKeys.noteAddresses[ currentNote.noteType ], id );
-						this.#currentNote.motherKey 		= await this.getPublicKey(id);
-						this.#currentNote.creditType 		= "fiat";
-						const servers 						= await this.getNoteServers(currentNote.noteType);
-						//console.log("Block is not true, reverting back to Scriptbank default fiat");
-						//await this.createAlert("checn");
-						//calculating the exchange IDs
-						this.#currentNote.noteServer 		= servers.url;
-						this.#currentNote.noteKey 			= servers.key;
-						let privKey 			= motherKeys.noteAddresses[ currentNote.noteType ];
-						var id 				= await this.generateKey(10);
-						await this.setPrivateKey( privKey, id );
-						let pubKey 				= await this.getPublicKey(id);
-						this.#currentNote.exchangeID 	= pubKey;
-						this.#currentNote.noteSecret  	= privKey;
-						this.#currentNote.exchangeKey	= privKey;
-						this.#currentNote.noteAddress 	= pubKey;
-						var string = "SCRIPTBANKFIATEXCHANGEWALLET";
-						this.#salted 					= true;
-						this.#currentNote.walletID 		= await this.hashed( string );
-						privKey 		= motherKeys.budgetIDS[ currentNote.noteType ];
-						await this.setPrivateKey( privKey, id );
-						this.#currentNote.budgetID 		= await this.getPublicKey(id);
-						this.#currentNote.motherType 	= "SBCRD";
-						
-						let agreement 				=  this.budgetConfig;
 					
-						agreement.name 			= this.#fiatCurrencies[ testType ] + " Scriptbill Credit";
-						
-						//the bond units should be preset but can be updated anytime the
-						//creator wishes.
-						//exchange market sells bond instead of credit when there is no credit in the exchange market.
-						agreement.value 		= parseFloat( Math.round( Math.random() * 10000000000 ) );
-						
-						//other details of the agreement must be set.
-						//the exchange note remains at the this.#currentNote global variable.
-						agreement.budgetCredit 		= currentNote.noteType;
-						agreement.max_exec			= "none";
-						agreement.budgetType 		= "governmental";
-						agreement.stockID 			= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD") ) + "BND";
-						
-						
-						privKey 						= motherKeys[ 'noteAddresses' ][ `${testType}CRD` ];
-						await this.setPrivateKey( privKey, id );
-						currentNote.noteSecret 			= privKey;
-						currentNote.noteAddress 		= await this.getPublicKey(id);
-						currentNote.budgetID 			= motherKeys['budgetIDS'][`${testType}CRD`];
-						
-						if( ! currentNote.noteBudgets )
-							currentNote.noteBudgets = [];
-						
-						this.#isExchangeMarketMining 	= true;
-						this.#note 						= JSON.parse( JSON.stringify( currentNote ));
-						
-						let budget  					= await this.createScriptbillBudget( agreement, currentNote );
-						//console.log( budget, JSON.stringify( budget ));
-						//await this.createAlert("Check Budget");					
-						this.#isExchangeMarketMining 	= false;
-						
-						/* //console.log( "budget block: " + budget, " type: " + typeof budget, "stringified: " + JSON.stringify( budget ) );
-						await this.createAlert( "check Budget" ); */
-						this.response 					= JSON.parse( JSON.stringify( budget ) );
-						
-						if( budget && budget.blockID && budget.transType && budget.transType == "CREATEBUDGET" ){
-							this.defaultBlock.exBlockID 		= budget.blockID;
-							this.defaultBlock.exFormerBlockID 	= budget.formerBlockID;
-							this.defaultBlock.exNextBlockID 	= budget.nextBlockID;
-							this.defaultBlock.budgetID 			= budget.budgetID;
-						} else {
-							this.errorMessage("budget block for " + currentNote.noteType + " Exchange Market Was Not Successfully Created!!!");
-							return false;
-						}
-					
-					}
 					try {
 						if( ! this.#currentNote )
 							this.#currentNote 		= JSON.parse( JSON.stringify( block[0].exchangeNote ));
@@ -5765,7 +5684,7 @@ WITH CHECK (
 				note_data = currentNote[ key ];
 				
 				if( key == 'noteSecret' ){
-					currentNote.noteSecret = this.decrypt( note_data, pass );
+					currentNote.noteSecret = await this.decrypt( note_data, pass );
 					//await file.remove();
 				}
 				else if( key == 'budgetID' ){
@@ -5777,17 +5696,17 @@ WITH CHECK (
 						file 					= await file.getFile();
 						text					= await file.text();
 						
-						decrypted 				= this.decrypt( text, pass );
+						decrypted 				= await this.decrypt( text, pass );
 						currentNote.budgetID 	=  decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.budgetID 	=  decrypted;
 					}
 					
 					//await file.remove();
 				}
 				else if( key == 'blockKey' ) {
-					currentNote.blockKey = this.decrypt( note_data, pass );
+					currentNote.blockKey = await this.decrypt( note_data, pass );
 				}
 				else if( key == 'profitKeys' ) {
 					if( ! this.saveOnNote ){
@@ -5798,10 +5717,10 @@ WITH CHECK (
 						file 					= await file.getFile();
 						text					= await file.text();
 						
-						decrypted 				= this.decrypt( text, pass );
+						decrypted 				= await this.decrypt( text, pass );
 						currentNote.profitKeys 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.profitKeys 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -5816,10 +5735,10 @@ WITH CHECK (
 						file 						= await file.getFile();
 						text						= await file.text();
 						
-						decrypted 					= this.decrypt( text, pass );
+						decrypted 					= await this.decrypt( text, pass );
 						currentNote.noteProducts 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.noteProducts 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -5834,10 +5753,10 @@ WITH CHECK (
 						file 						= await file.getFile();
 						text						= await file.text();
 						
-						decrypted 					= this.decrypt( text, pass );
+						decrypted 					= await this.decrypt( text, pass );
 						currentNote.noteBudgets 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.noteBudgets 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -5852,10 +5771,10 @@ WITH CHECK (
 						file 						= await file.getFile();
 						text						= await file.text();
 						
-						decrypted 					= this.decrypt( text, pass );
+						decrypted 					= await this.decrypt( text, pass );
 						currentNote.agreements 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.agreements 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -5870,10 +5789,10 @@ WITH CHECK (
 						file 						= await file.getFile();
 						text						= await file.text();
 						
-						decrypted 					= this.decrypt( text, pass );
+						decrypted 					= await this.decrypt( text, pass );
 						currentNote.noteSubs 		= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.noteSubs 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -5888,10 +5807,10 @@ WITH CHECK (
 						file 						= await file.getFile();
 						text						= await file.text();
 						
-						decrypted 					= this.decrypt( text, pass );
+						decrypted 					= await this.decrypt( text, pass );
 						currentNote.unfulfilled 	= this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					} else {
-						decrypted 				= this.decrypt( note_data, pass );
+						decrypted 				= await this.decrypt( note_data, pass );
 						currentNote.unfulfilled 	=  this.isJsonable( decrypted ) ? JSON.parse( decrypted ) : decrypted;
 					}
 					
@@ -6128,7 +6047,7 @@ WITH CHECK (
 					let note = Object.assign( this.#note );
 					this.#note = null;
 					//console.log( "private key set: " + this.#privateKeys );
-					note = this.decrypt( noteEncrypt, await this.hashed( string ) );
+					note = await this.decrypt( noteEncrypt, await this.hashed( string ) );
 					this.#note = Object.assign(note);
 					
 					//console.log( "decrypted note: " + note, typeof note );
@@ -7314,19 +7233,33 @@ WITH CHECK (
 		//console.log("check note: ", note );
 		if( note.error ){
 			this.errorMessage(`Couldn't get exchange note from server because of ${note.error.message} and code: ${note.error.code}. You could ${note.error.hint}`);
-		} else if(note.data){
+		} else if(note.data && note.data.length){
+			
 			return note.data.pop();
+		}
+
+		let transBlocks = await this.getTransBlock(1, {noteType});
+
+		if( transBlocks.length ){
+			let block = transBlocks.pop();
+			
+			if( block.exchangeNote && block.exchangeNote.noteType == noteType ){
+				return block.exchangeNote;
+			}
 		}
 		
 
 		if(  this.l && this.l[ noteType + "ExchangeNote" ] ){
+			
 			note 	= JSON.parse( this.l[ noteType + "ExchangeNote" ] );
 		}
 		
 		else if( this.#currentNote && this.#currentNote.noteType == noteType && this.#currentNote.exchangeID && this.#currentNote.budgetID ){
 			note = JSON.parse( JSON.stringify( this.#currentNote ) );
+			
 		}
 		 else {
+			
 			let url 			=  this.#note ? this.#note.noteServer : this.#default_scriptbill_server;
 			url    				= new URL( url );
 			url.searchParams.set("scriptbillPing", "true");
@@ -7907,7 +7840,7 @@ WITH CHECK (
 				this.errorMessage( "Personal Database Integrity Compromised!!! This May Affect The Getting Of Your Scriptbill Note" );
 			
 			//attempting to decrypt the password.
-			let password = this.decrypt( person[ this.noteAddress ].password, pass);
+			let password = await this.decrypt( person[ this.noteAddress ].password, pass);
 			
 			if( person[ this.noteAddress ].password == password ){
 				this.errorMessage( "Password was not successfully decrypted! Please enter a correct Scriptbill Password! Thanks " + typeof password );
@@ -7923,7 +7856,7 @@ WITH CHECK (
 			else 
 				notes 		= {};
 			
-			note 			= this.decrypt( notes[ this.noteAddress ], password );
+			note 			= await this.decrypt( notes[ this.noteAddress ], password );
 			
 			if( this.isJsonable( note ) ) {			
 				this.#note = JSON.parse( note );
@@ -8000,7 +7933,7 @@ WITH CHECK (
 			}
 			
 			var string 		= transKey;
-			let noteSecret 		= this.decrypt( this.#note.noteSecret, await this.hashed( string ) );
+			let noteSecret 		= await this.decrypt( this.#note.noteSecret, await this.hashed( string ) );
 			
 			if( typeof noteSecret == 'string' ){
 				newKey 			= newKey.toString();
@@ -8183,7 +8116,7 @@ WITH CHECK (
 		if(typeof data == "object" && data.length ){
 			data.map( async (det)=>{
 				if( ! this.isJsonable( det ) ) {
-					let dat = this.decrypt( det, await this.getPublicKey( id, true ) );
+					let dat = await this.decrypt( det, await this.getPublicKey( id, true ) );
 						
 					if( dat && dat != det && this.isJsonable( dat ) ) {
 						//parsing the data.
@@ -8643,7 +8576,7 @@ WITH CHECK (
 					block 		= block[0];
 					if( block && block.rankCode){
 						//the wallet rank ket on a note is the private key used to encrypt and decrypt the user rank in the network.
-						let rankCode 		= this.decrypt( block.rankCode, note.walletRank );
+						let rankCode 		= await this.decrypt( block.rankCode, note.walletRank );
 						
 						if( rankCode != block.rankCode && typeof rankCode == "string" ) {
 							let ranks = this.#scriptbillRanks;
@@ -8959,7 +8892,8 @@ WITH CHECK (
 			if( typeof this.publicKey == "string" )
 				this.publicKey = {};
 			
-			if( this.#privateKeys && this.#privateKeys[id]){			
+			if( this.#privateKeys && this.#privateKeys[id]){	
+				console.log('private key log: ', typeof this.#privateKeys[id], this.#privateKeys[id]);		
 				if( ! isSign )
 					this.publicKey[id] 	= this.#privateKeys[id].slice( 343, 514 );
 				
@@ -9304,7 +9238,7 @@ WITH CHECK (
 				let password 	= await this.#generatePassword( this.mergePassword );
 				this.binary 	= this.mergeNoteBinary;
 				let noteEncrypt	= await this.debinarilize();
-				this.mergeNoted  = this.decrypt( noteEncrypt, password );
+				this.mergeNoted  = await this.decrypt( noteEncrypt, password );
 				
 				if( this.isJsonable( this.mergeNoted ) ){
 					this.mergeNoted 	= JSON.parse( this.mergeNoted );
@@ -9632,7 +9566,7 @@ static Base64 = {
 						let decoder 	= new TextDecoder();
 						decryptKey 		= decoder.decode( decryptKey );
 						//console.log( "decrypt key: " + decryptKey );
-						return this.decrypt( data, decryptKey );						
+						return await this.decrypt( data, decryptKey );						
 					} else {
 						//console.log( " key was not decrypted: " );
 						return false;
@@ -9653,7 +9587,7 @@ static Base64 = {
 			this.#note 		= null;
 			let pubKey     	= await this.hashed( string );
 			this.#note 		= note;
-			return this.decrypt( data, pubKey );
+			return await this.decrypt( data, pubKey );
 		}
 		else return data;
 	}	
@@ -9996,7 +9930,7 @@ static Base64 = {
 		
 		if( ! referers || ! refSign ) return false;
 		
-		let result 			= this.decrypt( refSign, referers );
+		let result 			= await this.decrypt( refSign, referers );
 		
 		if( ! this.isJsonable( result ) ) return false;
 		
@@ -10849,7 +10783,7 @@ static Base64 = {
 		try {
 			
 			this.#note 		= await this.#getCurrentNote();
-			//console.log("note: " + JSON.stringify( this.#note ));		
+			console.log("note: " + JSON.stringify( this.#note ));		
 			if( ! this.#note )
 				return [];
 			//////alert("checks 2");
@@ -11488,7 +11422,7 @@ static Base64 = {
 						const password = await this.createPrompt("Please enter the password you got from the sender: ", "none");
 						this.binary		= payload.payload.note;
 						const debinarilize 	= await this.debinarilize()
-						const note 			= this.decrypt(debinarilize,  password)
+						const note 			= await this.decrypt(debinarilize,  password)
 
 						if(note && this.isJsonable(note)){
 							this.mergeNoted 		= JSON.parse(note);
@@ -11533,7 +11467,7 @@ static Base64 = {
 						const password = await this.createPrompt("Please enter the password you got from the sender: ", "none");
 						this.binary		= payload.payload.note;
 						const debinarilize 	= await this.debinarilize()
-						const note 			= this.decrypt(debinarilize,  password)
+						const note 			= await this.decrypt(debinarilize,  password)
 
 						if(note && this.isJsonable(note)){
 							this.mergeNoted 		= JSON.parse(note);
@@ -11579,7 +11513,7 @@ static Base64 = {
 							const password = await this.createPrompt("Please enter the password you got from the sender: ", "none");
 							this.binary		= payload.payload.note;
 							const debinarilize 	= await this.debinarilize()
-							const note 			= this.decrypt(debinarilize,  password)
+							const note 			= await this.decrypt(debinarilize,  password)
 
 							if(note && this.isJsonable(note)){
 								this.mergeNoted 		= JSON.parse(note);
@@ -11627,7 +11561,7 @@ static Base64 = {
 							const password = await this.createPrompt("Please enter the password you got from the sender: ", "none");
 							this.binary		= payload.payload.note;
 							const debinarilize 	= await this.debinarilize()
-							const note 			= this.decrypt(debinarilize,  password)
+							const note 			= await this.decrypt(debinarilize,  password)
 
 							if(note && this.isJsonable(note)){
 								this.mergeNoted 		= JSON.parse(note);
@@ -19741,7 +19675,7 @@ static Base64 = {
 				let privKey, pubKey;			
 				let testType 		= note.noteType.slice( 0, note.noteType.lastIndexOf("CRD") );
 				//getting random block from the database with this note type.
-				let transBlock 		= await this.getTransBlock(1,{'noteType': note.noteType, transTime: `${this.currentTime()} >=` });
+				let transBlock 		= await this.getTransBlock(1,{'noteType': note.noteType, transTime: `${this.currentTime()} <=` });
 			
 				exchangeNote	= await this.getCurrentExchangeNote( note.noteType );
 				
@@ -21292,7 +21226,7 @@ static Base64 = {
 			
 			string 						= await this.hashed( string );
 			//console.log( "note secret before decrypt", noteSecret, "key: ", string );
-			note.noteSecret 			= this.decrypt( noteSecret, string );
+			note.noteSecret 			= await this.decrypt( noteSecret, string );
 		} 
 		
 		await this.createAlert( "Note Secret Length 2: " + note.noteSecret.length );	
@@ -22051,7 +21985,7 @@ static Base64 = {
 							let rank;
 							
 							if( note.walletRank ) {
-								userRank 			= this.decrypt( userRank, note.walletRank );
+								userRank 			= await this.decrypt( userRank, note.walletRank );
 								rank				= this.#scriptbillRanks[ userRank ];
 								
 								if( rank && rank.code == userRank ) {
@@ -23039,7 +22973,7 @@ static Base64 = {
 				/* if( noteSecret == note.noteSecret && !isNew && ! this.#isExchangeMarketMining ){
 					//await this.createAlert("isNew");
 					var string 	=	 transKey;
-					note.noteSecret = this.decrypt( noteSecret, await this.hashed( string ) );
+					note.noteSecret = await this.decrypt( noteSecret, await this.hashed( string ) );
 				} */
 				//console.log( "secret: " + note.noteSecret );
 				//await this.createAlert( "check secret");
@@ -23316,7 +23250,7 @@ static Base64 = {
 					//the client's block key, we try to handle that here.
 					var id 					= await this.generateKey(10);
 					await this.setPrivateKey( note.blockKey, id );
-					agreement 	= this.decrypt( details.recipient, this.getPublicKey(id, true) );
+					agreement 	= await this.decrypt( details.recipient, this.getPublicKey(id, true) );
 					
 					if( this.isJsonable( agreement ) && note.blockID != response.repBlockID ){
 						this.errorMessage("Recieve Transaction Aborted Because Sender Didn't Specify Your Note's Block as The Recipient Block");
@@ -23327,7 +23261,7 @@ static Base64 = {
 					if( ! this.isJsonable( agreement ) && note.unfulfilled && note.unfulfilled[ response.repBlockID ] ){
 						var id 				= await this.generateKey(10);
 						await this.setPrivateKey( note.unfulfilled[ response.repBlockID ], id );
-						agreement 	= this.decrypt( details.recipient, this.getPublicKey(id,true) );
+						agreement 	= await this.decrypt( details.recipient, this.getPublicKey(id,true) );
 						
 						if( this.isJsonable( agreement ) ){
 							delete note.unfulfilled[ response.repBlockID ];
@@ -23369,7 +23303,7 @@ static Base64 = {
 						for( id = 0; id < emails.length; id++ ){
 							var string 	= emails[id] + this.recieveKey;
 							var string 	= await this.hashed( string, response.transSalt, response.transFormular );
-							agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+							agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 							
 							if( this.isJsonable( agreement ) ) break;
 						}
@@ -23382,7 +23316,7 @@ static Base64 = {
 							for( id = 0; id < phones.length; id++ ){
 								var string 	= phones[id] + this.recieveKey;
 								var string		= await this.hashed( string, response.transSalt, response.transFormular );
-								agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+								agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 								
 								if( this.isJsonable( agreement ) ) break;
 							}
@@ -23398,7 +23332,7 @@ static Base64 = {
 				//and the key must be shared by the sender.
 				if( this.key && ! this.isJsonable( agreement ) ){
 					var string 	= this.key;
-					agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+					agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 					delete this.key;
 				}
 				
@@ -23424,7 +23358,7 @@ static Base64 = {
 					}
 					var id 				= await this.generateKey(10);
 					await this.setPrivateKey( blockKey, id );
-					agreement 			= this.decrypt( response.recipient, await this.getPublicKey( id,true ) );
+					agreement 			= await this.decrypt( response.recipient, await this.getPublicKey( id,true ) );
 				}
 				let privateKey = false;
 				if( this.isJsonable( agreement ) && noteType == note.noteType ){
@@ -24308,7 +24242,7 @@ static Base64 = {
 				else if( ( details.transType == "QUOTESTOCK" || details.transType == "QUOTEBOND" ) && ( response.transType == "SOLDSTOCK" || response.transType == "SOLDBOND" ) ){
 					/* if( noteSecret == note.noteSecret && ! isNew && ! this.#isExchangeMarketMining ){
 						var string 			= transKey;
-						note.noteSecret 	= this.decrypt( noteSecret, await this.hashed( string ) );
+						note.noteSecret 	= await this.decrypt( noteSecret, await this.hashed( string ) );
 					} */
 					//first decrypt the agreement handler.
 					var id 				= await this.generateKey(10);
@@ -25025,7 +24959,7 @@ static Base64 = {
 							//test first with the note'this.s secret
 							/* if( noteSecret == note.noteSecret && ! isNew && ! this.#isExchangeMarketMining ){
 								var string 			= transKey;
-								note.noteSecret 	= this.decrypt( noteSecret, await this.hashed( string ) );
+								note.noteSecret 	= await this.decrypt( noteSecret, await this.hashed( string ) );
 							} */
 							var id 				= await this.generateKey(10);
 							await this.setPrivateKey( note.noteSecret, id );
@@ -25034,7 +24968,7 @@ static Base64 = {
 							if( ! this.isJsonable( agreement ) ){
 								//before returning the transaction we try the block keys.
 								await this.setPrivateKey( note.blockKey, id );
-								agreement 			= this.decrypt( response.recipient, await this.getPublicKey( id, true ) );
+								agreement 			= await this.decrypt( response.recipient, await this.getPublicKey( id, true ) );
 								
 								if( ! this.isJsonable( agreement ) ){
 									//then we try the budget keys if present.
@@ -25861,7 +25795,7 @@ static Base64 = {
 							agreeKey  = agreements[x];
 							var id 				= await this.generateKey(10);
 							await this.setPrivateKey( agreeKey.key.split('----')[1], id );
-							agreement = await this.decrypt( response.recipient, await this.getPublicKey(id, true) );
+							agreement = await await this.decrypt( response.recipient, await this.getPublicKey(id, true) );
 							
 							if( ! this.isJsonable( agreement ) ) {
 								var id 				= await this.generateKey(10);
@@ -25902,7 +25836,7 @@ static Base64 = {
 					} else if( response && response.exchangeNote && response.exchangeNote.agreement && typeof response.exchangeNote.agreement == "string" ){
 						var id 				= await this.generateKey(10);
 						await this.setPrivateKey( response.exchangeNote.agreement, id );
-						agreement 		= await this.decrypt( response.recipient, await this.getPublicKey( id, true ) );					
+						agreement 		= await await this.decrypt( response.recipient, await this.getPublicKey( id, true ) );					
 						if( ! this.isJsonable( agreement ) ){
 							this.errorMessage("Agreement Not Successfully Decrypted, Agreement Sign Transaction Failed");
 							return false;
@@ -26166,7 +26100,7 @@ static Base64 = {
 						//without knowing the noteAddress.
 						/* if( noteSecret == note.noteSecret && ! isNew && ! this.#isExchangeMarketMining ){
 							var string 			= transKey;
-							note.noteSecret 	= this.decrypt( noteSecret, await this.hashed( string ) );
+							note.noteSecret 	= await this.decrypt( noteSecret, await this.hashed( string ) );
 						} */
 						var id 				= await this.generateKey(10);
 						await this.setPrivateKey( note.noteSecret, id );
@@ -26916,7 +26850,7 @@ static Base64 = {
 							return false;
 						} else {
 							//console.log('block: ', this.block, JSON.stringify( this.block ));
-							let agreedment 	= this.decrypt( this.block.recipient, this.#set_pass );
+							let agreedment 	= await this.decrypt( this.block.recipient, this.#set_pass );
 							//console.log("agreement: ", agreedment, JSON.stringify( agreedment ));
 							//await this.createAlert("check agreement");
 							
@@ -27022,7 +26956,7 @@ static Base64 = {
 			
 			if( details.agreement ){
 				if( typeof details.agreement != "object" && details.recipient ){
-					details.agreement 		= this.decrypt( details.agreement, details.recipient );
+					details.agreement 		= await this.decrypt( details.agreement, details.recipient );
 					
 					if( this.isJsonable( details.agreement ))
 						details.agreement 		= JSON.parse( details.agreement );
@@ -27952,7 +27886,7 @@ static Base64 = {
 			if( response.recipient ){
 				var id 				= await this.generateKey(10);
 				await this.setPrivateKey( this.#note.blockKey, id );
-				let dataAg		= this.decrypt( response.recipient, await this.getPublicKey( id, true ) );
+				let dataAg		= await this.decrypt( response.recipient, await this.getPublicKey( id, true ) );
 				details 	= JSON.parse( JSON.stringify( newBlock ) );
 				
 				if( dataAg != response.recipient ){
@@ -31293,7 +31227,7 @@ static Base64 = {
 		//and the key must be shared by the sender.
 		if( this.key && ! this.isJsonable( agreement ) && typeof agreement == "object" ){
 			var string 	= this.key;
-			agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+			agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 			delete this.key;
 		}
 		
@@ -31361,7 +31295,7 @@ static Base64 = {
 				for( id = 0; id < emails.length; id++ ){
 					var string 	= emails[id] + this.recieveKey;
 					var string 	= await this.hashed( string, response.transSalt, response.transFormular );
-					agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+					agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 					
 					if( this.isJsonable( agreement ) ) break;
 				}
@@ -31374,7 +31308,7 @@ static Base64 = {
 					for( id = 0; id < phones.length; id++ ){
 						var string 	= phones[id] + this.recieveKey;
 						var string		= await this.hashed( string, response.transSalt, response.transFormular );
-						agreement 		= this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
+						agreement 		= await this.decrypt( details.recipient, await this.hashed( string, response.transSalt, response.transFormular ) );
 						
 						if( this.isJsonable( agreement ) ) break;
 					}
@@ -32634,7 +32568,7 @@ static Base64 = {
 			let userRank = this.block && this.block.rankCode ? this.block.rankCode : null;
 			let rankCredit = 100;
 			if (note.walletRank && userRank) {
-				const decrypted = this.decrypt(userRank, note.walletRank);
+				const decrypted = await this.decrypt(userRank, note.walletRank);
 				const rank = this.#scriptbillRanks[decrypted];
 				if (rank && rank.code === decrypted) rankCredit = rank.credit_level;
 			}
@@ -33873,7 +33807,7 @@ static Base64 = {
 
 		// ── governmental: the creating note IS the public exchange note ──
 		else if (type === "governmental") {
-			//console.log('checking note: ', note, 'checking agreement: ', agreement );
+			console.log('checking note: ', note, 'checking agreement: ', agreement );
 			if (note.noteType !== agreement.stockID) {
 				this.errorMessage(
 					"A governmental budget must be created by the public note of the new credit " +
@@ -34629,7 +34563,7 @@ static Base64 = {
 		//test the agreement with the blockKey
 		var id 				= await this.generateKey(10);
 		await this.setPrivateKey( this.#note.blockKey, id );
-		agreement 		= this.decrypt( agreement, await this.getPublicKey( id, true ) );
+		agreement 		= await this.decrypt( agreement, await this.getPublicKey( id, true ) );
 		
 		if( ! this.isJsonable( agreement ) ){
 			//test using the agreement ID. the response blok must be a PRODUCTSUB block for it to work.
@@ -35524,11 +35458,11 @@ static Base64 = {
 			//console.log( "FUNC: calculateFormerBlockID: Params: noteKey: " + this.#note.noteKey + " seed: " + this.seed + " runned: " + ++this.frunned );
 			let key 	= walletID ? note.walletID : await this.getPublicKey(id);
 			if( run == depth ) {
-				let value = this.decrypt( seed, key );
+				let value = await this.decrypt( seed, key );
 				return value;
 			}
 			else {
-				seed = this.decrypt( seed, key );
+				seed = await this.decrypt( seed, key );
 				seed = parseInt( seed );
 				
 				if( seed )
@@ -36599,6 +36533,7 @@ static Base64 = {
 				return null;
 			}
 			
+			console.log('check the note: ', this.#note );
 			//set the business budget ID as private key.
 			var id 				= await this.generateKey(10);
 			await this.setPrivateKey( this.#note.budgetID, id );
@@ -36607,6 +36542,7 @@ static Base64 = {
 			
 			//test for a business budget, it must have a STOCKID.
 			if( ! budgetBlock || ! budgetBlock.blockID || ! budgetBlock.budgetID || ! budgetBlock.agreement || ! budgetBlock.agreement.stockID ) {
+				console.log("budget block log: ", budgetBlock );
 				this.errorMessage("Can't Create a Product Without a Running Scriptbill Business Budget. Please Create One And Try Again!!!");	
 				return null;
 			}
@@ -37533,6 +37469,7 @@ static Base64 = {
 				budgetConfig.stockID = "";
 			} */
 			const stockID = await this.#resolveStockID(budgetConfig, note);
+			console.log("Stock ID generated: ", stockID );
 			if (stockID === false) return false;
 			budgetConfig.stockID = stockID;
 			
@@ -37547,6 +37484,7 @@ static Base64 = {
 					});
 					
 					if( block.length ){
+						this.errorMessage(`Exchange Market with stockID: ${budgetConfig.stockID} already exist`);
 						budgetConfig.stockID = this.randomStringFromTime(6) + "CRD";
 					}
 				}
