@@ -19651,6 +19651,26 @@ static Base64 = {
 		"GBPCRD" : {
 			url:"https://oyyatdqtmmmvatnqkloe.supabase.co",
 			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im95eWF0ZHF0bW1tdmF0bnFrbG9lIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM3Nzk5ODgsImV4cCI6MjA4OTM1NTk4OH0.BbdBg7NXKWLWCYbTaZ6GZI-v-37z3WMqF7AA29-4nMI"
+		},
+		"AUDCRD" : {
+			url: "https://ayiabuavqhccfyklzfix.supabase.co",
+			pub: "sb_publishable_5qNfnaE4yBmBfEyId5ikzQ_bcza9o3S",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF5aWFidWF2cWhjY2Z5a2x6Zml4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM2NzU2NzIsImV4cCI6MjA4OTI1MTY3Mn0.ZuYCpNYAB3UeFUKsTSryBkFrgvdIPONXOwnhQyDxO1Q"
+		},
+		"CHFCRD" : {
+			url: "https://ljlbdijtymzknmzfvijd.supabase.co",
+			pub: "sb_publishable_f-XD3bKtT0zpPcKy8fnA5g_GVQzRWhY",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqbGJkaWp0eW16a25temZ2aWpkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYzMzYwOTUsImV4cCI6MjA4MTkxMjA5NX0.E3rX9yDr25mnYYXJK3UmIxQ4aAA-_bLs6e0PB1BxsWs"
+		},
+		"GHSCRD" : {
+			url: "https://iipyfswaustokfpiledg.supabase.co",
+			pub: "sb_publishable_YCOG9mQP23aOTP--_UXCaw_vzJ3bQBJ",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpcHlmc3dhdXN0b2tmcGlsZWRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MTQ2OTksImV4cCI6MjExMjA5MDY5OX0.4fge0fI6sKSdWRhf4O4XekjxcyT2nq9d1WaNy5P8QiM"
+		},
+		"INRCRD": {
+			url: "https://fsrceqtkxgnwwexltbnz.supabase.co",
+			pub: "sb_publishable_YiDgCIkGGUCz6bP9-ohv_A_xJopnbWq",
+			key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlpcHlmc3dhdXN0b2tmcGlsZWRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MTQ2OTksImV4cCI6MjExMjA5MDY5OX0.4fge0fI6sKSdWRhf4O4XekjxcyT2nq9d1WaNy5P8QiM"
 		}
 	};
 
