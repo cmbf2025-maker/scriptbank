@@ -5303,7 +5303,7 @@ WITH CHECK (
 					data = JSON.stringify( data );
 				
 				if( keyString && typeof data == 'string' ){			
-					return this.Base64.encode( JSON.stringify( {key: keyString, data: this.encrypt( data, encryptKey ) } ) );
+					return this.Base64.encode( JSON.stringify( {key: keyString, data: await this.encrypt( data, encryptKey ) } ) );
 				}
 				else return data;
 			} catch (e){
@@ -5669,7 +5669,7 @@ WITH CHECK (
 						let privKey 			= motherKeys.noteAddresses[ currentNote.noteType ];
 						var id 				= await this.generateKey(10);
 						await this.setPrivateKey( privKey, id );
-						pubKey 				= await this.getPublicKey(id);
+						let pubKey 				= await this.getPublicKey(id);
 						this.#currentNote.exchangeID 	= pubKey;
 						this.#currentNote.noteSecret  	= privKey;
 						this.#currentNote.exchangeKey	= privKey;
@@ -7306,7 +7306,7 @@ WITH CHECK (
 		const client 		= this.createClient();
 		let note;
 		
-		console.log(client);
+		//console.log(client);
 
 		if(client)
 			note 				= await client.from("exchange_notes").select().eq("noteType", noteType);
@@ -7626,7 +7626,7 @@ WITH CHECK (
 				console.log("data: ", data );
 				if( key == 'noteSecret' ){
 					currentNote.noteSecret = data;
-					//currentNote.noteSecret = this.encrypt( note_data, pass );
+					//currentNote.noteSecret = await this.encrypt( note_data, pass );
 				} 
 				else if( key == 'budgetID' && note_data && note_data.length == 772 && typeof note_data == "string" ){
 					var id = await this.generateKey(10);
@@ -8012,7 +8012,7 @@ WITH CHECK (
 				}
 				
 				var string 			= transKey;
-				this.noteSecret 	= this.encrypt( noteSecret, await this.hashed( string ) );
+				this.noteSecret 	= await this.encrypt( noteSecret, await this.hashed( string ) );
 				let details 		= JSON.parse( JSON.stringify( this.defaultBlock ));
 				details.transValue 	= 0;
 				details.transType 		= "UPDATE";
@@ -8748,7 +8748,7 @@ WITH CHECK (
 			//console.log("assign rank: " + rank.code, typeof rank.code );		
 			//calculating the rank code.
 			//first set the walvar id as a private key to encrypt the rank code.
-			details.rankCode  	= this.encrypt( rank.code, this.#note.walletRank );
+			details.rankCode  	= await this.encrypt( rank.code, this.#note.walletRank );
 			details.noteValue 	= this.#note.noteValue;
 			this.rankCode 		= details.rankCode;
 			details.transType 	= "UPDATE";
@@ -9246,7 +9246,7 @@ WITH CHECK (
 					
 									
 					this.#splitNote = JSON.parse( JSON.stringify( note ) );
-					return this.generateScriptbillTransactionBlock(details).then( block =>{
+					return this.generateScriptbillTransactionBlock(details).then( async block =>{
 						if( block && block.transType == "SPLIT" ){
 							//await this.createAlert("Note Splitted");
 							let currentNote = this.s.currentNote;
@@ -9259,7 +9259,7 @@ WITH CHECK (
 							//let userPass 			= this.l.userPass;
 							this.splitted 			= {};
 							this.splitted.block 	= JSON.parse( JSON.stringify( block ));
-							this.splitted.encrypt 	= this.encrypt( JSON.stringify( block ), ( password ? password : this.splitPersistently ) );
+							this.splitted.encrypt 	= await this.encrypt( JSON.stringify( block ), ( password ? password : this.splitPersistently ) );
 							return this.splitted.encrypt;
 							
 							/* return this.setCurrentNote().then( setNote =>{
@@ -16552,7 +16552,7 @@ static Base64 = {
 			this.#note 			= JSON.parse( note );
 			//console.log("hashed: " + pass );
 			//await this.createAlert("check hashed");
-			this.noteEncrypt 	= this.encrypt( note, pass );
+			this.noteEncrypt 	= await this.encrypt( note, pass );
 			
 			let noteEncrypt 	= await this.binarilize();
 			
@@ -16668,6 +16668,8 @@ static Base64 = {
 		this.funcUp[ this.funcUp.length] = "binarilize";
 		
 		if( ! this.noteEncrypt ) return;
+
+		console.log("note encrypt: ", this.noteEncrypt );
 		
 		return this.noteEncrypt.split('').map( function ( char ) {
 			return char.charCodeAt( 0 ).toString(2);
@@ -16752,7 +16754,7 @@ static Base64 = {
 				
 				let noteStr 				= JSON.stringify( note );
 				let password 				= await this.generateKey();
-				notes[ this.noteAddress ]	= this.encrypt( noteStr, password );			
+				notes[ this.noteAddress ]	= await this.encrypt( noteStr, password );			
 				await this.savePersistently(notes, 'ScriptNotes', 'notes');
 				
 				
@@ -16768,7 +16770,7 @@ static Base64 = {
 					}
 					var string 	=  this.#password;
 					person[note.noteAddress]  			= {};
-					person[note.noteAddress].password 	= this.encrypt( password, await this.hashed( string ) );
+					person[note.noteAddress].password 	= await this.encrypt( password, await this.hashed( string ) );
 					person[note.noteAddress].transTime 	= this.currentTime();
 					var string 								= person[note.noteAddress].password + person[note.noteAddress].transTime;
 					person[note.noteAddress].hash 		= await this.hashed( string );
@@ -16948,7 +16950,7 @@ static Base64 = {
 				}
 			}
 			
-			if( this.encryptRecipient ){
+			if( await this.encryptRecipient ){
 				response.agreement.privateKey = await this.generateKey( 30, true, true );
 				let agree = JSON.stringify( response.agreement );
 				this.setPublicKey( response.recipient );
@@ -16956,7 +16958,7 @@ static Base64 = {
 					response.recipient 	= await this.#encrypt( agree );
 				
 				else 
-					response.recipient 	= this.encrypt( agree, this.publicKey );
+					response.recipient 	= await this.encrypt( agree, this.publicKey );
 				
 				//await this.createAlert( "recipient: " + response.recipient );
 				response.agreements[ response.agreement.agreeID ] = response.agreement;
@@ -20110,7 +20112,7 @@ static Base64 = {
 			//testing the note ID of the block.
 			if( block.noteID != '' ){
 				var string 	=  this.#note.noteKey;
-				let noteID 		= this.encrypt( block.noteID, await this.hashed( string ) );
+				let noteID 		= await this.encrypt( block.noteID, await this.hashed( string ) );
 				
 				if( this.#note.noteID != noteID ) {
 					this.errorMessage( 'Note Block with Block ID: ' + block.blockID + ' Was Not Verified To Be Created By The Current Note With Note Address: ' + this.#note.noteAddress + '; The Note ID From the Block Didn\'t Match The Note\'this.s. Transaction Will Now Be Aborted!!!' );
@@ -21533,7 +21535,7 @@ static Base64 = {
 				}
 			}
 			//console.log("rank: " + rank, typeof rank);
-			newBlock.rankCode  = this.encrypt( rank, note.walletRank );
+			newBlock.rankCode  = await this.encrypt( rank, note.walletRank );
 			rankStore.rank 			= rank
 			rankStore.rankCode 		= rank;
 			this.l[ trivKey ]		= JSON.stringify( rankStore );
@@ -21665,7 +21667,7 @@ static Base64 = {
 						this.l[ trivKey ] = JSON.stringify( rankStore );
 					}
 					//console.log("rank: " + rank, typeof rank );
-					newBlock.rankCode  = this.encrypt( rank, note.walletRank );
+					newBlock.rankCode  = await this.encrypt( rank, note.walletRank );
 					
 					if( rankStore.loanValue ){
 						note.loanValue 	= rankStore.loanValue;
@@ -22309,7 +22311,7 @@ static Base64 = {
 						let result = {};
 						let accd 	= await this.getAccountData();
 						result.loanValue = accd.loanValue;
-						newBlock.referer 	= this.encrypt( JSON.stringify( result ), note.referee );			
+						newBlock.referer 	= await this.encrypt( JSON.stringify( result ), note.referee );			
 					}
 				}
 
@@ -22998,7 +23000,7 @@ static Base64 = {
 					newBlock.recipient = await this.#encrypt( JSON.stringify( agreement ), id );
 				
 				else
-					newBlock.recipient = this.encrypt( JSON.stringify( agreement ), this.publicKey[id] );
+					newBlock.recipient = await this.encrypt( JSON.stringify( agreement ), this.publicKey[id] );
 				
 				/* //console.log( "Recipient data: ", newBlock.recipient );
 				////alert("check recipient data"); */
@@ -23526,7 +23528,7 @@ static Base64 = {
 						newBlock.transValue 	= response.transValue;
 						//we deduct the value from the note without checking the note value.
 						note.noteValue 		= parseFloat( note.noteValue ) - parseFloat( response.transValue );
-						newBlock.recipient 	 = this.encrypt( JSON.stringify( agreement ), response.blockKey );
+						newBlock.recipient 	 = await this.encrypt( JSON.stringify( agreement ), response.blockKey );
 						
 						delete newBlock.agreements[ agreement.agreeID ];
 					}
@@ -23697,7 +23699,7 @@ static Base64 = {
 							let result = {};
 							let accd 	= await this.getAccountData();
 							result.loanValue = accd.loanValue;
-							newBlock.referer 	= this.encrypt( JSON.stringify( result ), note.referee );	
+							newBlock.referer 	= await this.encrypt( JSON.stringify( result ), note.referee );	
 						}
 					}			
 					
@@ -24895,7 +24897,7 @@ static Base64 = {
 						details.recipient = response.blockKey;
 					}
 					 
-					newBlock.recipient 	= this.encrypt( JSON.stringify( prodAgree ), details.recipient );
+					newBlock.recipient 	= await this.encrypt( JSON.stringify( prodAgree ), details.recipient );
 					//taking of the sensitive information that was added to the agreement before adding it publicly for any other user to see.
 					delete prodAgree.pay;
 					delete prodAgree.stock;
@@ -25245,7 +25247,7 @@ static Base64 = {
 									details.agreement.agreeType 	= "DEPOSIT";
 									newBlock.blockRef				= await this.getPublicKey(id, true);
 									newBlock.signRef				= await this.Sign( privKey, response.signRef);
-									newBlock.recipient 			= this.encrypt( JSON.stringify( details.agreement ), details.agreement.agreeID  );
+									newBlock.recipient 			= await this.encrypt( JSON.stringify( details.agreement ), details.agreement.agreeID  );
 									newBlock.exchangeNote 			= JSON.parse( JSON.stringify( response.exchangeNote ));
 							
 									if( newBlock.agreements[ details.agreement.agreeID ] ){
@@ -25446,7 +25448,7 @@ static Base64 = {
 							let result = {};
 							let accd 	= await this.getAccountData();
 							result.loanValue = accd.loanValue;
-							newBlock.referer 	= this.encrypt( JSON.stringify( result ), note.referee );			
+							newBlock.referer 	= await this.encrypt( JSON.stringify( result ), note.referee );			
 						}
 						
 					}else if( details.transType == "LOAN" ){
@@ -25828,7 +25830,7 @@ static Base64 = {
 						newBlock.recipient = await this.#encrypt( JSON.stringify( details.agreement ) , id);
 					
 					else
-						newBlock.recipient = this.encrypt( JSON.stringify( details.agreement ), this.publicKey[id] );
+						newBlock.recipient = await this.encrypt( JSON.stringify( details.agreement ), this.publicKey[id] );
 					
 					await this.setPrivateKey( privKey, id );
 					newBlock.blockRef 		= await this.getPublicKey( id, true );
@@ -25889,7 +25891,7 @@ static Base64 = {
 								await this.setPrivateKey( signKey, id );
 								newBlock.blockRef 	= await this.getPublicKey( id, true );
 								newBlock.agreement 	= JSON.parse( JSON.stringify( agreement ));
-								newBlock.recipient 	= this.encrypt( JSON.stringify( agreement ), response.blockKey );
+								newBlock.recipient 	= await this.encrypt( JSON.stringify( agreement ), response.blockKey );
 								delete newBlock.agreement.privateKey;
 								delete note.unfulfilled[ agreement.senderID ];
 							}
@@ -25986,7 +25988,7 @@ static Base64 = {
 					newBlock.transType     = details.transType;
 					newBlock.agreement  	= agreement;
 					agreement.privateKey 		= privKey;
-					newBlock.recipient 	= this.encrypt( JSON.stringify( agreement ), response.blockKey );
+					newBlock.recipient 	= await this.encrypt( JSON.stringify( agreement ), response.blockKey );
 					
 					if( details.transType == "CANCELLED" )
 						newBlock.transValue 	= agreement.value;
@@ -26283,7 +26285,7 @@ static Base64 = {
 						newBlock.recipient		= await this.#encrypt( JSON.stringify( budget ), id );
 					
 					else
-						newBlock.recipient		= this.encrypt( JSON.stringify( budget ), this.publicKey[id] );
+						newBlock.recipient		= await this.encrypt( JSON.stringify( budget ), this.publicKey[id] );
 
 					//adding the blockIDs
 					newBlock.blockID 			= blockID;
@@ -26748,7 +26750,7 @@ static Base64 = {
 							newBlock.recipient 	= await this.#encrypt( JSON.stringify( details.agreement ), id );
 						
 						else
-							newBlock.recipient 	= this.encrypt( JSON.stringify( details.agreement ), this.publicKey[id] );
+							newBlock.recipient 	= await this.encrypt( JSON.stringify( details.agreement ), this.publicKey[id] );
 						
 						delete details.agreement.privateKey;
 					}
@@ -26859,7 +26861,7 @@ static Base64 = {
 					details.agreement.note 	=  JSON.parse( JSON.stringify( this.#splitNote ) );
 					var string 			= JSON.stringify( details.agreement );
 					newBlock.agreement = await this.hashed( string );
-					newBlock.recipient = this.encrypt( string, details.recipient );
+					newBlock.recipient = await this.encrypt( string, details.recipient );
 					newBlock.blockRef 	= await this.getPublicKey(id, true);
 					newBlock.signRef 	= await this.generateKey(10);
 				}
@@ -27165,7 +27167,7 @@ static Base64 = {
 				newBlock.recipient 		= details.recipient;
 			} else {
 				newBlock.agreement 		= await this.hashed( string );
-				newBlock.recipient 		= this.encrypt( string, details.recipient );
+				newBlock.recipient 		= await this.encrypt( string, details.recipient );
 			}
 			newBlock.splitID			= this.Base64.encode( await this.generateKey(newBlock.blockID.length ) ).toString().slice(0, newBlock.blockID.length );
 			newBlock.nextSplitID 		= await this.hashed( await this.calculateNextBlockID(note, newBlock.splitID ) );
@@ -27625,7 +27627,7 @@ static Base64 = {
 		//if( ! this.#isExchangeMarketMining )
 		string 					= await this.hashed( string );
 		//console.log( "note secret before encrypt: ", note.noteSecret, " key: ", string );
-		note.noteSecret 		= this.encrypt( note.noteSecret, string ); 
+		note.noteSecret 		= await this.encrypt( note.noteSecret, string ); 
 	
 		await this.createAlert( "Note Secret Length 4: " + note.noteSecret.length );	
 		await this.createAlert( "Note Secret: " + note.noteSecret );*/	
@@ -27748,7 +27750,7 @@ static Base64 = {
 			let pass 			= await this.hashed( string );
 			//console.log("hashed: " + pass );
 			//await this.createAlert("check hashed");
-			this.noteEncrypt 	= this.encrypt( note, pass );
+			this.noteEncrypt 	= await this.encrypt( note, pass );
 			
 			let noteEncrypt = await this.binarilize();
 			this.download( noteEncrypt, currentNote.noteAddress.toString() + ".script", "text/plain" );
@@ -28718,7 +28720,7 @@ static Base64 = {
 		// BM can decrypt it with the STK note's budgetID (its "shared secret").
 		const rid = await this.generateKey(10);
 		await this.setPublicKey(note.budgetID, rid);
-		building.recipient = this.encrypt(JSON.stringify(itemAgreement), await this.getPublicKey(rid, true));
+		building.recipient = await this.encrypt(JSON.stringify(itemAgreement), await this.getPublicKey(rid, true));
 		building.__postSign = { field: "budgetSign", key: note.budgetID, text: "__blockID" };
 		const sid = await this.generateKey(10);
 		await this.setPrivateKey(note.budgetID, sid);
@@ -28757,7 +28759,7 @@ static Base64 = {
 		// Encrypt for the BM (who can decrypt with the STK's shared budgetID).
 		const rid = await this.generateKey(10);
 		await this.setPublicKey(note.budgetID, rid);
-		building.recipient = this.encrypt(JSON.stringify(budgetConfig), await this.getPublicKey(rid, true));
+		building.recipient = await this.encrypt(JSON.stringify(budgetConfig), await this.getPublicKey(rid, true));
 		building.__postSign = { field: "budgetSign", key: note.budgetID, text: "__blockID" };
 		const sid = await this.generateKey(10);
 		await this.setPrivateKey(note.budgetID, sid);
@@ -29489,7 +29491,7 @@ static Base64 = {
 		if (response.blockKey) {
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(response.blockKey, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		}
 
 		return { handled: true, block: building };
@@ -29570,7 +29572,7 @@ static Base64 = {
 		if (response.blockKey) {
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(response.blockKey, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		}
 
 		return { handled: true, block: building };
@@ -29658,7 +29660,7 @@ static Base64 = {
 		}
 		const rid = await this.generateKey(10);
 		await this.setPublicKey(receiverKey, rid);
-		building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+		building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 
 		const privKey = await this.generateKey(20, true, true);
 		const pid = await this.generateKey(10);
@@ -29768,7 +29770,7 @@ static Base64 = {
 		}
 		const rid = await this.generateKey(10);
 		await this.setPublicKey(receiverKey, rid);
-		building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+		building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 
 		// The budget owner keeps the block ref/signRef for the receiver to
 		// verify against the STOCKRECIEVE.
@@ -29867,7 +29869,7 @@ static Base64 = {
 		if (isQuoted) {
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(noteAddress, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		} else {
 			// Create a fresh BND note.
 			this.#quoteCurrentNote = {
@@ -29889,7 +29891,7 @@ static Base64 = {
 
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(noteAddress, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		}
 
 		// ── Step 8: split IDs ──
@@ -30044,7 +30046,7 @@ static Base64 = {
 			// Update an existing stock note's stock/pay.
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(noteAddress, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		} else {
 			// Create a new stock note (via #txFinalize's quoted-note download).
 			this.#quoteCurrentNote = {
@@ -30067,7 +30069,7 @@ static Base64 = {
 
 			const rid = await this.generateKey(10);
 			await this.setPublicKey(noteAddress, rid);
-			building.recipient = this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
+			building.recipient = await this.encrypt(JSON.stringify(agreement), await this.getPublicKey(rid, true));
 		}
 
 		// ── Step 8: split IDs ──
@@ -30229,7 +30231,7 @@ static Base64 = {
 				rankStore = { rank, value: 0, loanValue: 0 };
 				this.l[trivKey] = JSON.stringify(rankStore);
 			}
-			building.rankCode = this.encrypt(rank, note.walletRank);
+			building.rankCode = await this.encrypt(rank, note.walletRank);
 			if (rankStore.loanValue) note.loanValue = rankStore.loanValue;
 			if (rankStore.value)     note.rankValue = rankStore.value;
 		}
@@ -31249,7 +31251,7 @@ static Base64 = {
 		// Encrypt for the buyer's blockKey.
 		const encKey = await this.generateKey(10);
 		await this.setPublicKey(response.blockKey, encKey);
-		building.recipient = this.encrypt(JSON.stringify(secretAgreement), await this.getPublicKey(encKey, true));
+		building.recipient = await this.encrypt(JSON.stringify(secretAgreement), await this.getPublicKey(encKey, true));
 
 		// ── Step 7: the block itself carries the budget agreement publicly ──
 		building.agreement = JSON.parse(JSON.stringify(budget));
@@ -32295,7 +32297,7 @@ static Base64 = {
 		const id = await this.generateKey(10);
 		await this.setPublicKey(recipient, id);
 		const encKey = await this.getPublicKey(id, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
+		building.recipient = await this.encrypt(JSON.stringify(agreement), encKey);
 
 		building.agreement = await this.hashed(JSON.stringify(agreement));
 
@@ -32555,7 +32557,7 @@ static Base64 = {
 		const idr = await this.generateKey(10);
 		await this.setPublicKey(details.recipient, idr);
 		const encKey = await this.getPublicKey(idr, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
+		building.recipient = await this.encrypt(JSON.stringify(agreement), encKey);
 
 		this.#productBlock = JSON.parse(JSON.stringify(productBlock));
 
@@ -32728,7 +32730,7 @@ static Base64 = {
 		const idr = await this.generateKey(10);
 		await this.setPublicKey(details.recipient, idr);
 		const encKey = await this.getPublicKey(idr, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
+		building.recipient = await this.encrypt(JSON.stringify(agreement), encKey);
 
 		// Products need the productID on the block so #txFinalize's product
 		// block ID advance runs.
@@ -32794,7 +32796,7 @@ static Base64 = {
 		const id = await this.generateKey(10);
 		await this.setPublicKey(agreement.agreeKey, id);
 		const encKey = await this.getPublicKey(id, true);
-		building.recipient = this.encrypt(JSON.stringify(agreement), encKey);
+		building.recipient = await this.encrypt(JSON.stringify(agreement), encKey);
 
 		// ── Hash the agreement ──
 		building.agreement = await this.hashed(JSON.stringify(agreement));
@@ -32978,7 +32980,7 @@ static Base64 = {
 
 		const encKey = await this.generateKey(10);
 		await this.setPublicKey(response.blockKey, encKey);
-		building.recipient = this.encrypt(JSON.stringify(secretAgreement), await this.getPublicKey(encKey, true));
+		building.recipient = await this.encrypt(JSON.stringify(secretAgreement), await this.getPublicKey(encKey, true));
 
 		building.agreement = JSON.parse(JSON.stringify(budget));
 
@@ -33871,7 +33873,7 @@ static Base64 = {
 
 		// ── governmental: the creating note IS the public exchange note ──
 		else if (type === "governmental") {
-			console.log('checking note: ', note, 'checking agreement: ', agreement );
+			//console.log('checking note: ', note, 'checking agreement: ', agreement );
 			if (note.noteType !== agreement.stockID) {
 				this.errorMessage(
 					"A governmental budget must be created by the public note of the new credit " +
@@ -35441,7 +35443,7 @@ static Base64 = {
 				
 				if( run >= depth ) {
 					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					let value = this.encrypt( seed, key );
+					let value = await this.encrypt( seed, key );
 					value = CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
 
 					if( this.#isProductID || this.#isExchangeID || walletID ){
@@ -35474,7 +35476,7 @@ static Base64 = {
 				}
 				else {
 					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					seed 	= this.encrypt( seed, key );
+					seed 	= await this.encrypt( seed, key );
 					seed 	= CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
 					run++;
 					return await this.calculateNextBlockID( note, seed, depth, walletID, run );				
@@ -37292,7 +37294,7 @@ static Base64 = {
 					}
 					let transKey 				= await this.generateKey(10);
 					var string 					= contact + transKey;
-					this.defaultItem.data.note = this.encrypt( JSON.stringify( this.#note ), await this.hashed( string ));
+					this.defaultItem.data.note = await this.encrypt( JSON.stringify( this.#note ), await this.hashed( string ));
 					this.defaultItem.scriptbillAddress = this.#note.noteAddress;
 					this.#note 					= JSON.parse( JSON.stringify( note ));
 					let details 	= JSON.parse( JSON.stringify( this.defaultBlock ) );		
@@ -38639,7 +38641,7 @@ static Base64 = {
 			}
 			else if( privKey && privKey.length < 171 ){
 				await this.setPrivateKey( privKey, id );
-				data 	= this.encrypt( typeof data == "object" ? JSON.stringify( data ) : data, await this.getPublicKey(id, true));
+				data 	= await this.encrypt( typeof data == "object" ? JSON.stringify( data ) : data, await this.getPublicKey(id, true));
 			}
 			
 			url.search = "";
@@ -38907,7 +38909,7 @@ static Base64 = {
 				
 				//to make it easy for the recipient to recieve an auto generated transation we set the agreement into the block
 				//ref handler. 
-				details.blockRef   = this.encrypt( JSON.stringify( this.block.agreement ), this.block.agreement.agreeID );
+				details.blockRef   = await this.encrypt( JSON.stringify( this.block.agreement ), this.block.agreement.agreeID );
 				this.autoExecute		= true;
 				
 				//configure a fake note to make the function use it as a current note.

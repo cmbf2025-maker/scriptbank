@@ -2915,7 +2915,7 @@ function setAccountRank(){
 		let rank 			= "CMBF Beginner";		
 		let ranks 			= Scriptbill.getRanks();			
 		let rankCodes 		= Object.keys( ranks );
-		let rankPref 		= note.rankPref;
+		let rankPref 		= note.rankPref ?? "fellowship";
 		if( accountData && accountData.rank ){
 			if( ranks[ accountData.rank ] ){
 				let no 		=  rankCodes.indexOf( accountData.rank ) + 1;
@@ -9411,7 +9411,7 @@ if( location.href.includes( sellProduct )){
 
 						
 		fetch("/currencies.json").then( resp =>{ return resp.json(); } ).then( async result =>{
-			if(! note.budgetID || (! note.businesses && ! note.businesses.length && note.rankPref == "businessManager")){
+			if(! note.budgetID && ! note.businesses && ! note.businesses.length && note.rankPref != "businessManager"){
 				await Scriptbill.createAlert(`You need a running Scriptbank Budget to create a Product in the Scriptbank Network`);
 
 				if( note.rankPref != "businessManager" )
@@ -9426,11 +9426,17 @@ if( location.href.includes( sellProduct )){
 
 			const budgetBlock 	= await Scriptbill.getTransBlock(1, {budgetID:note.budgetID, transType:"CREATEBUDGET"})
 
-			console.log(budgetBlock);
-			let agreement;
+			console.log("budget block ", budgetBlock);
+			let agreement = null;
 			if(budgetBlock.length && budgetBlock[0].agreement ){
 				agreement = budgetBlock[0].agreement;
 			}
+
+			if( agreement && agreement.budgetType != "business"){
+				location.href = dashboardUrl;
+				return;
+			}
+
 			let enddate	 	= document.getElementById("paymentDue");
 			let recipient	= document.getElementById("productName");
 			let storeName	= document.getElementById("storeName");
