@@ -48,13 +48,14 @@
 	static #passwordKey = false;
 	
 	static schema      = `
-		-- Drop all project tables
+		--Drop all project tables
 DROP TABLE IF EXISTS
     public.agreements,
     public.adverts,
     public.products,
     public.budgets,
     public.blocks,
+	public.exchange_notes,
     public.notes
 CASCADE;
 
@@ -298,6 +299,39 @@ CREATE INDEX IF NOT EXISTS idx_agreements_recieverID   ON public.agreements("rec
 
 
 -- ============================================================
+-- EXCHANGE NOTES TABLE
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.exchange_notes (
+    id                      BIGSERIAL PRIMARY KEY,
+	"blockID"                TEXT REFERENCES public.blocks("blockID") ON DELETE CASCADE,
+	"walletID"				TEXT,
+	"exchangeID" 			TEXT UNIQUE,
+	"motherType"			TEXT,
+	"exchangeKey" 			TEXT UNIQUE,
+	"exchangeValue" 		NUMERIC,
+	"demandValue"			NUMERIC,
+	"transValue" 			NUMERIC DEFAULT 0,
+	"motherValue" 			NUMERIC DEFAULT 0,
+	"noteType" 				TEXT,
+	"noteValue"				NUMERIC DEFAULT 0,
+	"transTime"				TEXT,
+	"noteID" 				TEXT,
+	"noteKey"				TEXT,
+	"budgetID"				TEXT,
+	"transKey"				JSONB,
+	"noteServer" 			TEXT,
+	"noteHash"				TEXT NULL,
+	"transHash"				TEXT NULL,
+	"blockHash" 			TEXT NULL,
+	created_at              TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_exchange_notes_exchangeID      ON public.exchange_notes("exchangeID");
+CREATE INDEX IF NOT EXISTS idx_exchange_notes_block_id      ON public.exchange_notes("blockID");
+CREATE INDEX IF NOT EXISTS idx_exchange_notes_walletID     ON public.exchange_notes("walletID");
+CREATE INDEX IF NOT EXISTS idx_exchange_notes_budgetID   ON public.exchange_notes("budgetID");
+
+-- ============================================================
 -- NOTES TABLE
 -- ============================================================
 CREATE TABLE IF NOT EXISTS public.notes (
@@ -337,6 +371,7 @@ ALTER TABLE public.budgets     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.products    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.adverts     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agreements  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.exchange_notes  ENABLE ROW LEVEL SECURITY;
 
 -- Example permissive policies (replace with your actual auth logic)
 CREATE POLICY "blocks_all"      ON public.blocks      FOR ALL USING (true) WITH CHECK (true);
@@ -345,6 +380,7 @@ CREATE POLICY "products_all"    ON public.products    FOR ALL USING (true) WITH 
 CREATE POLICY "adverts_all"     ON public.adverts     FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "notes_all"       ON public.notes       FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "exchange_notes_all"       ON public.exchange_notes       FOR ALL USING (true) WITH CHECK (true);
 	`;
 
 	/**
@@ -7412,7 +7448,7 @@ WITH CHECK (
 		combined.set(iv, 0);
 		combined.set(new Uint8Array(encrypted), iv.byteLength);
 
-		return btoa(String.fromCharCode(...combined));
+		return this.Base64.encode(String.fromCharCode(...combined));
 	}
 
 	// ─────────────────────────────────────────────────────────────
@@ -7420,7 +7456,7 @@ WITH CHECK (
 	// ─────────────────────────────────────────────────────────────
 	static async #aesGcmDecrypt(base64Data, keyStr, salt) {
 		const enc       = new TextEncoder();
-		const combined  = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
+		const combined  = Uint8Array.from(this.Base64.decode(base64Data), c => c.charCodeAt(0));
 		const iv        = combined.slice(0, 12);
 		const ciphertext= combined.slice(12);
 		const key       = await Scriptbill.#deriveKey(keyStr, salt);
@@ -16424,7 +16460,7 @@ static Base64 = {
 				
 			}
 
-			
+			console.log("note down ", this.#note );
 			if( ! this.#note ){
 				this.errorMessage("no note data was found to download", funcUp );			
 				return false;
@@ -16505,7 +16541,7 @@ static Base64 = {
 				delete this.s.currentNote;
 				delete sessionStorage.currentNote;
 				
-				if( chrome && chrome.storage ){
+				if( typeof chrome != "undefined" && chrome.storage ){
 					await chrome.storage.session.remove("currentNote");
 				}
 				
@@ -16559,6 +16595,7 @@ static Base64 = {
 				return noteEncrypt;
 			}
 		} catch(e){
+			console.log("logging");
 			this.errorMessage(e.toString(), funcUp);
 			console.error(e);
 			return false;
