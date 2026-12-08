@@ -371,7 +371,7 @@ ALTER TABLE public.budgets     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.products    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.adverts     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agreements  ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.exchange_notes  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.exchange_notes ENABLE ROW LEVEL SECURITY;
 
 -- Example permissive policies (replace with your actual auth logic)
 CREATE POLICY "blocks_all"      ON public.blocks      FOR ALL USING (true) WITH CHECK (true);
@@ -4897,7 +4897,7 @@ WITH CHECK (
 	// defined OUTSIDE the class, so they cannot reference private fields directly.
 	// These are the ONLY way to touch private state from a test block.
 	// ──────────────────────────────────────────────────────────────────────────
-	static __testSetNote(note)                { this.#note = note ? JSON.parse(JSON.stringify(note)) : null; }
+	static async __testSetNote()                		{ if(! this.#note){ this.#note = await this.#getCurrentNote();} this.setCurrentNote(this.#note); }
 	static __testGetNote()                    { return this.#note ? JSON.parse(JSON.stringify(this.#note)) : null; }
 	static __testSetCurrentNote(note)         { this.#currentNote = note ? JSON.parse(JSON.stringify(note)) : null; }
 	static __testGetCurrentNote()             { return this.#currentNote ? JSON.parse(JSON.stringify(this.#currentNote)) : null; }
@@ -5559,6 +5559,7 @@ WITH CHECK (
 				let note 	= Object.assign(this.#note ?? {} );
 				this.#note 	= null;
 				//now let'this.s decrypt the note.
+				console.log(`debinarilize: `, debinarilize );
 				note 		= await this.decrypt( debinarilize, await this.hashed( string ) );
 				this.#note 	= Object.assign( note );
 				//the note must be jsonable for to be sure it was correctly decrypted.
@@ -7460,7 +7461,6 @@ WITH CHECK (
 		const iv        = combined.slice(0, 12);
 		const ciphertext= combined.slice(12);
 		const key       = await Scriptbill.#deriveKey(keyStr, salt);
-
 		const decrypted = await window.crypto.subtle.decrypt(
 			{ name: "AES-GCM", iv },
 			key,
@@ -7597,10 +7597,11 @@ WITH CHECK (
 					currentNote.noteSecret = data;
 					//currentNote.noteSecret = await this.encrypt( note_data, pass );
 				} 
-				else if( key == 'budgetID' && note_data && note_data.length == 772 && typeof note_data == "string" ){
+				else if( key == 'budgetID' && note_data && typeof note_data == "string" ){
 					var id = await this.generateKey(10);
 					await this.setPrivateKey( note_data, id );					
 					if( ! this.saveOnNote ){
+						console.log("budget ID set: ");
 						currentNote.budgetID 	= await this.getPublicKey(id);
 						let file 				= await stored.getFileHandle( currentNote.budgetID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
 						let write 				= await file.createWritable();
@@ -16460,7 +16461,7 @@ static Base64 = {
 				
 			}
 
-			console.log("note down ", this.#note );
+			
 			if( ! this.#note ){
 				this.errorMessage("no note data was found to download", funcUp );			
 				return false;
@@ -16541,7 +16542,7 @@ static Base64 = {
 				delete this.s.currentNote;
 				delete sessionStorage.currentNote;
 				
-				if( typeof chrome != "undefined" && chrome.storage ){
+				if( chrome && chrome.storage ){
 					await chrome.storage.session.remove("currentNote");
 				}
 				
@@ -16595,7 +16596,6 @@ static Base64 = {
 				return noteEncrypt;
 			}
 		} catch(e){
-			console.log("logging");
 			this.errorMessage(e.toString(), funcUp);
 			console.error(e);
 			return false;

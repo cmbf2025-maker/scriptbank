@@ -230,3 +230,87 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 .script-border-dark-grey,.script-hover-border-dark-grey:hover,.script-border-dark-gray,.script-hover-border-dark-gray:hover{border-color:#616161!important}
 .script-border-pale-red,.script-hover-border-pale-red:hover{border-color:#ffe7e7!important}.script-border-pale-green,.script-hover-border-pale-green:hover{border-color:#e7ffe7!important}
 .script-border-pale-yellow,.script-hover-border-pale-yellow:hover{border-color:#ffffcc!important}.script-border-pale-blue,.script-hover-border-pale-blue:hover{border-color:#e7ffff!important}
+.copy-container {
+    display: inline-block;
+    position: relative;
+}
+
+.copy-container .dropdown-menu {
+    min-width: 220px;
+}
+
+.copy-container .dropdown-menu li a {
+    cursor: pointer;
+    padding: 9px 15px;
+}
+
+.copy-container .dropdown-menu li a:hover {
+    background-color: #f5f5f5;
+}
+
+.copy-container .copy-success {
+    color: #3c763d;
+    padding: 5px 10px;
+    font-size: 12px;
+}
+
+.copy-popover {
+    position: absolute;
+    bottom: calc(70% + 12px);
+    left: 50%;
+    transform: translateX(-50%) translateY(5px);
+
+    min-width: 200px;
+    max-width: 260px;
+
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+
+    box-shadow: 0 3px 10px rgba(0,0,0,0.15);
+
+    z-index: 1060;
+    opacity: 0;
+    visibility: hidden;
+
+    transition: opacity 0.2s ease,
+                transform 0.2s ease;
+}
+
+.copy-popover.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(-50%) translateY(0);
+}
+
+.copy-popover-title {
+    padding: 8px 12px;
+    background: #f5f5f5;
+    border-bottom: 1px solid #ddd;
+
+    font-weight: bold;
+    color: #3c763d;
+    border-radius: 6px 6px 0 0;
+}
+
+.copy-popover-content {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #3c763d;
+    text-align: center;
+}
+
+.copy-popover-arrow {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+
+    width: 10px;
+    height: 10px;
+
+    background: #fff;
+    border-right: 1px solid #ddd;
+    border-bottom: 1px solid #ddd;
+
+    transform: translate(-50%, -50%) rotate(45deg);
+}

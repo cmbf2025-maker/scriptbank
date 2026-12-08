@@ -9565,6 +9565,7 @@ if( location.href.includes( sellProduct )){
 					accNumber.querySelector("input").value = "";
 				}
 			}
+			console.log(`agreement: `, agreement );
 			if(agreement && agreement.name){
 				storeName.value = agreement.name;
 				Scriptbill.l[note.noteAddress + '_storeName' ] = agreement.name;
@@ -14999,6 +15000,181 @@ async function checkTransactions(){
 	}*/
 }
 
+function removeCopyButton(containerId){
+	var container = document.querySelector(containerId);
+
+    if (!container) {
+        console.error("Container not found!");
+        return;
+    }
+
+	const wrapper = container.querySelector(".dropdown.copy-container");
+
+	if( wrapper ){
+		wrapper.remove();
+	}
+}
+
+function createCopyButton(containerId, options) {
+
+    var container = document.querySelector(containerId);
+
+    if (!container) {
+        console.error("Container not found!");
+        return;
+    }
+
+	var close 		= container.querySelector(".close");
+
+    // Main wrapper
+    var wrapper = document.createElement("div");
+    wrapper.className = "dropdown copy-container";
+
+    // Main button
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-outline dropdown-toggle";
+    button.setAttribute("data-toggle", "dropdown");
+
+    button.innerHTML =
+        '<span class="glyphicon glyphicon-copy"></span> ' +
+        'Copy Data ' +
+        '<span class="caret"></span>';
+
+    // Dropdown menu
+    var menu = document.createElement("ul");
+    menu.className = "dropdown-menu";
+
+    // Create menu options dynamically
+    options.forEach(function(option) {
+
+        var li = document.createElement("li");
+        var link = document.createElement("a");
+
+        link.href = "#";
+        link.textContent = option.label;
+
+        link.addEventListener("click", function(e) {
+            e.preventDefault();
+
+            copyToClipboard(option.value)
+                .then(function() {
+                    showCopySuccess(wrapper, option.label);
+                })
+                .catch(function(error) {
+                    console.error("Copy failed:", error);
+                    alert("Unable to copy text.");
+                });
+        });
+		li.style.padding 	= "7px 2px";
+        li.appendChild(link);
+        menu.appendChild(li);
+
+    });
+
+	close.addEventListener("click", function(){
+		removeCopyButton(containerId);
+	});
+
+    wrapper.appendChild(button);
+    wrapper.appendChild(menu);
+
+    container.appendChild(wrapper);
+}
+
+
+// Copy function
+function copyToClipboard(text) {
+
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(String(text));
+    }
+
+    // Fallback for older browsers
+    return new Promise(function(resolve, reject) {
+
+        var textarea = document.createElement("textarea");
+
+        textarea.value = String(text);
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+
+        document.body.appendChild(textarea);
+
+        textarea.select();
+
+        try {
+            var successful = document.execCommand("copy");
+
+            document.body.removeChild(textarea);
+
+            if (successful) {
+                resolve();
+            } else {
+                reject(new Error("Copy command failed"));
+            }
+
+        } catch (error) {
+            document.body.removeChild(textarea);
+            reject(error);
+        }
+    });
+}
+
+
+// Show success message
+
+
+function showCopySuccess(wrapper, label) {
+
+    var button = wrapper.querySelector(".dropdown-toggle");
+
+    // Remove any existing popover
+    var existing = wrapper.querySelector(".copy-popover");
+
+    if (existing) {
+        existing.remove();
+    }
+
+    // Create popover
+    var popover = document.createElement("div");
+
+    popover.className = "copy-popover";
+
+    popover.innerHTML = `
+        <div class="copy-popover-title">
+            <span class="glyphicon glyphicon-ok-circle"></span>
+            Success
+        </div>
+        <div class="copy-popover-content"></div>
+        <div class="copy-popover-arrow"></div>
+    `;
+
+    // Safely insert message
+    popover.querySelector(".copy-popover-content").textContent =
+        label + " copied to clipboard!";
+
+    wrapper.appendChild(popover);
+
+    // Display popover
+    requestAnimationFrame(function() {
+        popover.classList.add("show");
+    });
+
+    // Automatically hide after 2 seconds
+    setTimeout(function() {
+
+        popover.classList.remove("show");
+
+        setTimeout(function() {
+            popover.remove();
+        }, 200);
+
+    }, 2000);
+}
+
+
+
 function outputTransaction(el = false, sym = "$"){
 	
 	if( ! el ) return el;
@@ -15038,6 +15214,12 @@ function outputTransaction(el = false, sym = "$"){
 		if(side){
 			side.style.wordWrap = "break-word";
 		}
+
+		let containerID 	= "#transaction-detail .text-5.font-weight-400.m-3";
+		let options 		= [{
+			label: "Block ID",
+			value: block.blockID
+		}];
 		
 		if( block.productID ){
 			let createAdv 		= document.createElement("button");
@@ -15045,6 +15227,11 @@ function outputTransaction(el = false, sym = "$"){
 			createAdv.setAttribute("style", "position:absolute; background-color:white;width:auto;height:auto;top:5px;left:1px;border:none;color:black;cursor:pointer;z-index:1000;");
 			createAdv.setAttribute("class","button btn btn-secondary btn-block my-2 mx-1 text-2");
 			createAdv.innerText = "Create Ads";
+
+			options.push({
+				label: "Product ID",
+				value: block.productID
+			});
 			
 			createAdv.addEventListener("click", function(){
 				let urlv 		= new URL( createAds );
@@ -15089,12 +15276,22 @@ function outputTransaction(el = false, sym = "$"){
 			})
 		} 
 		
-		else if( block.transType == "ADVERT" || block.transType == "VIEWADVERT"){
+		if( block.transType == "ADVERT" || block.transType == "VIEWADVERT"){
 			let createAdv 		= document.createElement("button");
 			let agree 		= JSON.parse( JSON.stringify( block.agreement ));
 			createAdv.setAttribute("style", "position:absolute; background-color:white;width:auto;height:auto;top:5px;left:1px;border:none;color:black;cursor:pointer;z-index:1000;");
 			createAdv.setAttribute("class","button btn btn-secondary btn-block my-2 mx-1 text-2");
 			createAdv.innerText =  block.transType == "VIEWADVERT" ? "Buy Product":"View Ads";
+
+			options.push({
+				label: "Advert ID",
+				value: block.agreement.advertID
+			});
+
+			options.push({
+				label: "Advert Product ID",
+				value: block.agreement.productID
+			});
 			
 			
 			createAdv.addEventListener("click", async function(){
@@ -15165,6 +15362,22 @@ function outputTransaction(el = false, sym = "$"){
 				content.appendChild(pubAdv);
 			}		
 		}
+
+		if( block.budgetID ){
+			options.push({
+				label: "Block Budget ID",
+				value: block.budgetID
+			});
+		}
+
+		if( block.agreement && block.agreement.agreeID ){
+			options.push({
+				label: "Block Agreement ID",
+				value: block.agreement.agreeID
+			});
+		}
+
+		createCopyButton( containerID, options );
 		
 		cancelTrans.style.display = "none";
 		cancelTrans.style.marginBottom = "10px";
