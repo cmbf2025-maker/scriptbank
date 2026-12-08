@@ -10134,7 +10134,15 @@ if( location.href.includes( createItem )){
 			let sendCur			= document.getElementById("sellerCurrency");		
 			let repCur			= document.getElementById("recipientCurrency");
 			let isPeriodic		= document.getElementById("canAcceptPeriodic");
-			
+
+			let unitCont		= document.getElementById("unitContainer");
+			let productUnit		= document.getElementById("productUnit");
+			let bank			= document.getElementById("bank");
+			let bankNameDiv			= document.getElementById("bankNameDiv");
+			let bankName			= document.getElementById("bankName");
+			let accNumber			= document.getElementById("accNumber");
+			let accName			= document.getElementById("accName");
+
 			let inner		= document.getElementsByClassName("input-group-append");		
 			let symbol 		= document.querySelector("#symbol");
 			let repSymbol 		= document.querySelector(".repSymbol");
@@ -10148,6 +10156,17 @@ if( location.href.includes( createItem )){
 				location.href 		= dashboardUrl;
 				return;
 			}
+
+			bank.addEventListener("click", function(){
+				if( this.checked){
+					bankNameDiv.style.display = "block";
+					storeAdd.parentElement.style.display = "none";
+				}
+				else {
+					bankNameDiv.style.display = "none";
+					storeAdd.parentElement.style.display = "block";
+				}
+			});
 			
 			
 			let budgetBlock 			= await Scriptbill.getCurrentBudgetBlock( note.budgetID );

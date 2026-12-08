@@ -112,11 +112,35 @@
                 <input type="text" value="" class="form-control" data-bv-field="storeName" id="storeName" required placeholder="Item Name">
 				<p class="text-3 text-muted">Unique Name for your Item.</p>
               </div> 
+
+        <div class="form-group">
+          <input type="checkbox" data-bv-field="bank" id="bank" value="1">
+          <label for="bank">Should Transfer to Bank</label>
+          
+          <p class="text-3 text-muted">Select to transfer directly to bank account or leave funds in product note. This will attract extra charges.</p>
+        </div>
 			  <div class="form-group">
                 <label for="storeAddress">Note Address</label>
                 <input type="text" value="" class="form-control" data-bv-field="storeAddress" id="storeAddress" required placeholder="Scriptbill Note Address">
 				<p class="text-3 text-muted">The Scriptbill Note Address of the recipient of this Budget Item. The recipient must be a person, an organization or might just be a product you are purchasing. If it's a product, write the ProductID here</p>
-              </div>
+        </div>
+         
+
+      <div class="form-group" style="display: none;" id="bankNameDiv">
+          <label for="bankName">Bank Name</label>
+          <input type="text" class="form-control" data-bv-field="bankName" id="bankName"  placeholder="Bank name">
+          <p class="text-3 text-muted">Enter the bank name of the shop manager.</p>
+        </div>
+      <div class="form-group" style="display: none;" id="accNumberDiv">
+          <label for="accNumber">Account Number</label>
+          <input type="text" class="form-control" data-bv-field="accNumber" id="accNumber"  placeholder="Account Number">
+          <p class="text-3 text-muted">Enter the account number of the shop manager associated with the bank.</p>
+        </div>
+      <div class="form-group" style="display: none;" id="accNameDiv">
+          <label for="accName">Account Name</label>
+          <input type="text" class="form-control" data-bv-field="accName" id="accName"  placeholder="Account Name">
+          <p class="text-3 text-muted">Enter the account name of the shop manager associated with the bank.</p>
+        </div>
 			  <div class="form-group">
                 <label for="storeUrl">Store url</label>
                 <input type="url" value="" class="form-control" data-bv-field="storeUrl" id="storeUrl" placeholder="https://srote-url.com">
@@ -405,8 +429,14 @@
 			  <div class="form-group">
                 <label for="productID">Product ID</label>
                 <input type="text" value="" class="form-control" data-bv-field="productID" id="productID" required placeholder="Product ID">
-				<p class="text-3 text-muted">The ID of the product that would be affected when this item is executed. This will give investors insight to why you are adding this item to the Scriptbill database system. Leave at the default value if creating for advert.</p>
-              </div>
+				
+        <p class="text-3 text-muted">The ID of the product that would be affected when this item is executed. This will give investors insight to why you are adding this item to the Scriptbill database system. Leave at the default value if creating for advert.</p>
+        </div>
+         <div class="form-group" id="unitContainer" style="display:none;">
+                <label for="productUnit">How Many Units</label>
+                <input type="number" value="" class="form-control" data-bv-field="productUnit" id="productUnit" required placeholder="1000">
+				<p class="text-3 text-muted">Product Units this budget item would affect.</p>
+        </div>
 
               <div class="form-group">
                 <label for="itemType">Select your Item Type</label>
