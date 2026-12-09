@@ -4948,8 +4948,7 @@ WITH CHECK (
 	}
 
 	static async #rawHash(str) {
-		const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str)));
-		return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+		c
 	}
 	// Never falls back to the note's salt (problem A4)
 	static async #saltedHash(str, salt, formular) {
@@ -5234,10 +5233,10 @@ WITH CHECK (
 	}
 
 	// ── Market tips (exchange / product / wallet chains) ──
-	static async #advanceTip(column, key, start) {
+	static async #advanceTip(column, market, start) {
 		let h = start;
 		for (let i = 0; i < 50; i++) {
-			const next = await this.#chainNextID(key, h);
+			const next = await this.#calculateNextBlockID(market, start);
 			const hit = await this.getTransBlock(1, { [column]: next });
 			if (!hit.length || !hit[0] || !hit[0].blockID) return { prev: h, id: next };
 			h = next;
@@ -5258,7 +5257,7 @@ WITH CHECK (
 				start = data && data[0] && data[0][column];
 			}
 		}
-		const t = await this.#advanceTip(column, market.exchangeKey, start || "genesis|" + market.exchangeID);
+		const t = await this.#advanceTip(column, market, start || "genesis|" + market.exchangeID);
 		if (t) this.l[cacheKey] = t.id;
 		return t;
 	}
@@ -6707,7 +6706,7 @@ WITH CHECK (
 			agreement.timeStamp 	= this.currentTime();
 			/* 
 			if( newBlock && newBlock.blockID ){
-				agreement.blockID = this.calculateNextBlockID( this.#note, newBlock.blockID );
+				agreement.blockID = this.#calculateNextBlockID( this.#note, newBlock.blockID );
 				agreement.transFormular	= ``;
 				agreement.transSalt		= ``;
 				agreement.noteHash 		= newBlock.noteHash;
@@ -7436,7 +7435,7 @@ WITH CHECK (
 	static async #aesGcmEncrypt(data, keyStr, salt) {
 		const enc       = new TextEncoder();
 		const iv        = window.crypto.getRandomValues(new Uint8Array(12));
-		const key       = await Scriptbill.#deriveKey(keyStr, salt);
+		const key       = await this.#deriveKey(keyStr, salt);
 
 		const encrypted = await window.crypto.subtle.encrypt(
 			{ name: "AES-GCM", iv },
@@ -7460,7 +7459,7 @@ WITH CHECK (
 		const combined  = Uint8Array.from(this.Base64.decode(base64Data), c => c.charCodeAt(0));
 		const iv        = combined.slice(0, 12);
 		const ciphertext= combined.slice(12);
-		const key       = await Scriptbill.#deriveKey(keyStr, salt);
+		const key       = await this.#deriveKey(keyStr, salt);
 		const decrypted = await window.crypto.subtle.decrypt(
 			{ name: "AES-GCM", iv },
 			key,
@@ -7484,8 +7483,8 @@ WITH CHECK (
 		key = btoa(key); // matches original btoa(key) call
 
 		try {
-			const firstPass  = await Scriptbill.#aesGcmEncrypt(data, key, "2d5e8b1f4a7c0e3d");
-			const secondPass = await Scriptbill.#aesGcmEncrypt(firstPass, key, "7f3a9c2e1b4d8f6a");
+			const firstPass  = await this.#aesGcmEncrypt(data, key, "2d5e8b1f4a7c0e3d");
+			const secondPass = await this.#aesGcmEncrypt(firstPass, key, "7f3a9c2e1b4d8f6a");
 			return secondPass;
 		} catch(e) {
 			this.errorMessage(`Error while trying to encrypt ${e}`);
@@ -7504,8 +7503,8 @@ WITH CHECK (
 		key = btoa(key);
 
 		try {
-			const firstPass  = await Scriptbill.#aesGcmDecrypt(data, key, "7f3a9c2e1b4d8f6a");
-			const secondPass = await Scriptbill.#aesGcmDecrypt(firstPass, key, "2d5e8b1f4a7c0e3d");
+			const firstPass  = await this.#aesGcmDecrypt(data, key, "7f3a9c2e1b4d8f6a");
+			const secondPass = await this.#aesGcmDecrypt(firstPass, key, "2d5e8b1f4a7c0e3d");
 			return secondPass;
 		} catch(e) {
 			this.errorMessage(`Error while trying to encrypt ${e}`);
@@ -8055,8 +8054,8 @@ WITH CHECK (
 			
 			
 			shareBlock.formerBlockID 	= await this.hashed(shareBlock.blockID);
-			shareBlock.blockID 			= await this.calculateNextBlockID(note);
-			shareBlock.nextBlockID 		= await this.hashed(await this.calculateNextBlockID(note,shareBlock.blockID));
+			shareBlock.blockID 			= await this.#calculateNextBlockID(note);
+			shareBlock.nextBlockID 		= await this.hashed(await this.#calculateNextBlockID(note,shareBlock.blockID));
 			
 			
 			shareBlock.transType 		= 'PROFITSHARING';
@@ -8451,7 +8450,7 @@ WITH CHECK (
 				this.workedID		= transBlock.blockID;
 				this.rankValue		+= rankValue;
 				this.formerBlock 	= JSON.parse( JSON.stringify( transBlock ));
-				let fWalletHASH 		= await this.calculateFormerBlockID( this.#note, this.formerBlock.walletHASH, 1, true );
+				let fWalletHASH 		= await this.#calculateFormerBlockID( this.#note, this.formerBlock.walletHASH, 1, true );
 				transBlock 			= await this.getTransBlock(1, {walletHASH: fWalletHASH});//getting the next trans block from the wallet hashes.
 				transBlock			= transBlock[0];
 				
@@ -11718,10 +11717,10 @@ static Base64 = {
 		if( data ){
 			
 			this.#isExchangeID			= true;
-			response.exBlockID 			= await this.calculateNextBlockID( response.exchangeNote, response.exBlockID );
-			response.exFormerBlockID 	= await this.calculateFormerBlockID( response.exchangeNote, response.exBlockID ); 
+			response.exBlockID 			= await this.#calculateNextBlockID( response.exchangeNote, response.exBlockID );
+			response.exFormerBlockID 	= await this.#calculateFormerBlockID( response.exchangeNote, response.exBlockID ); 
 			this.#isExchangeID			= false;
-			response.exNextBlockID 		=  await this.calculateNextBlockID( response.exchangeNote, response.exBlockID );
+			response.exNextBlockID 		=  await this.#calculateNextBlockID( response.exchangeNote, response.exBlockID );
 			return this.saveBlock( response, client );
 		}
 
@@ -11736,10 +11735,10 @@ static Base64 = {
 			if( data2 ){
 				
 				this.#isProductID					= true;
-				response.productBlockID 			= await this.calculateNextBlockID( response.productNote, response.productBlockID );
-				response.productFormerBlockID 		= await this.calculateFormerBlockID( response.productNote, response.productBlockID );
+				response.productBlockID 			= await this.#calculateNextBlockID( response.productNote, response.productBlockID );
+				response.productFormerBlockID 		= await this.#calculateFormerBlockID( response.productNote, response.productBlockID );
 				this.#isProductID					= false;
-				response.productNextBlockID 		= await this.calculateNextBlockID( response.productNote, response.productBlockID );
+				response.productNextBlockID 		= await this.#calculateNextBlockID( response.productNote, response.productBlockID );
 				return this.saveBlock( response, client );
 			}
 			else {
@@ -11753,10 +11752,10 @@ static Base64 = {
 				if( data3 ){
 					
 					this.#isWalletHASH					= true;
-					response.walletHASH 				= await this.calculateNextBlockID( this.#note, response.walletHASH, 1, true );
-					response.formerWalletHASH 		= await this.hashed( await this.calculateFormerBlockID(this.#note, response.walletHASH, 1, true), response.transSalt, response.transFormular );
+					response.walletHASH 				= await this.#calculateNextBlockID( this.#note, response.walletHASH, 1, true );
+					response.formerWalletHASH 		= await this.hashed( await this.#calculateFormerBlockID(this.#note, response.walletHASH, 1, true), response.transSalt, response.transFormular );
 					this.#isWalletHASH					= false;
-					response.nextWalletHASH 		= await this.hashed( await this.calculateNextBlockID( this.#note, response.walletHASH, 1, true ), response.transSalt, response.transFormular );
+					response.nextWalletHASH 		= await this.hashed( await this.#calculateNextBlockID( this.#note, response.walletHASH, 1, true ), response.transSalt, response.transFormular );
 					return this.saveBlock( response, client );
 				}
 			}
@@ -13584,11 +13583,11 @@ static Base64 = {
 
 				if( this.l.lastTransId ){
 					this.#isExchangeID		= true;
-					const newTransId = await this.calculateNextBlockID(block.exchangeNote, this.l.lastTransId);
+					const newTransId = await this.#calculateNextBlockID(block.exchangeNote, this.l.lastTransId);
 					block.exBlockID = newTransId;
 					block.exFormerBlockID = await this.calculateFormetBlockID( block.exchangeNote, newTransId );
 					this.#isExchangeID		= false;
-					block.exNextBlockID = await this.calculateNextBlockID( block.exchangeNote, newTransId );
+					block.exNextBlockID = await this.#calculateNextBlockID( block.exchangeNote, newTransId );
 					this.l.lastTransId = newTransId;
 					this.#noVerify = true;
 					this.storeBlock(block);
@@ -13629,11 +13628,11 @@ static Base64 = {
 
 				if( this.l.lastPTransId ){
 					this.#isProductID		= true;
-					const newTransId = await this.calculateNextBlockID(block.productNote, this.l.lastPTransId);
+					const newTransId = await this.#calculateNextBlockID(block.productNote, this.l.lastPTransId);
 					block.productBlockID = newTransId;
 					this.#isProductID		= false;
-					block.productNextBlockID = await this.calculateNextBlockID( block.productNote, newTransId );
-					block.productFormerBlockID = await this.calculateFormerBlockID( block.productNote, newTransId);
+					block.productNextBlockID = await this.#calculateNextBlockID( block.productNote, newTransId );
+					block.productFormerBlockID = await this.#calculateFormerBlockID( block.productNote, newTransId);
 					this.l.lastPTransId = newTransId;
 					this.#noVerify = true;
 					this.storeBlock(block);
@@ -20003,7 +20002,7 @@ static Base64 = {
 			} */
 			let walletID 	= this.#note.walletID;
 			this.#note.walletID = this.#note.referee;
-			let walletHASH  = await this.calculateNextBlockID(this.#note, this.#note.referee, 1, true );
+			let walletHASH  = await this.#calculateNextBlockID(this.#note, this.#note.referee, 1, true );
 			this.#note.walletID 	= walletID;
 			let walletBlock = await this.getTransBlock(1, {walletHASH});
 
@@ -20015,7 +20014,7 @@ static Base64 = {
 			else {
 				this.#note.walletID 	= this.walletID;
 				this.#note.rankPref = walletBlock[0].rankPref;
-				walletHASH 			= await this.calculateNextBlockID(this.#note, this.walletID, 1, true );	
+				walletHASH 			= await this.#calculateNextBlockID(this.#note, this.walletID, 1, true );	
 				walletBlock 		= await this.getTransBlock(1, {walletHASH});
 				
 				if( walletBlock.length && walletBlock[0].blockID ){
@@ -21331,32 +21330,32 @@ static Base64 = {
 			////alert("Check update 713")
 			
 			this.#isWalletHASH 			= true;
-			newBlock.walletHASH 		= await this.calculateNextBlockID( note, walletBlock.walletHASH, 1, true );
-			newBlock.formerWalletHASH  	= await this.hashed( await this.calculateFormerBlockID( note, newBlock.walletHASH, 1, true ) );
+			newBlock.walletHASH 		= await this.#calculateNextBlockID( note, walletBlock.walletHASH, 1, true );
+			newBlock.formerWalletHASH  	= await this.hashed( await this.#calculateFormerBlockID( note, newBlock.walletHASH, 1, true ) );
 			this.#isWalletHASH 			= false;
-			newBlock.nextWalletHASH		= await this.hashed(  await this.calculateNextBlockID( note, newBlock.walletHASH, 1, true ) );
+			newBlock.nextWalletHASH		= await this.hashed(  await this.#calculateNextBlockID( note, newBlock.walletHASH, 1, true ) );
 			////alert("Check update 714")
 			if( ! this.autoExecute ) {
 				//first of all, the new block ids will have to change.
 				newBlock.formerBlockID = await this.hashed( block.blockID );
 				if( block.nextBlockID != "AUTOEXECUTE" ) {
 					if( ! block.splitID || note.blockID != block.splitID ){
-						newBlock.blockID 		= await this.calculateNextBlockID(note, block.blockID);
-						newBlock.nextBlockID 	= await this.hashed( await this.calculateNextBlockID(note, newBlock.blockID) );
+						newBlock.blockID 		= await this.#calculateNextBlockID(note, block.blockID);
+						newBlock.nextBlockID 	= await this.hashed( await this.#calculateNextBlockID(note, newBlock.blockID) );
 					} else {
 						newBlock.formerBlockID 	= await this.hashed( block.splitID );
-						newBlock.blockID 		= await this.calculateNextBlockID( note, block.splitID );
-						newBlock.nextBlockID 	= await this.hashed( await this.calculateNextBlockID( note, newBlock.blockID ) );
+						newBlock.blockID 		= await this.#calculateNextBlockID( note, block.splitID );
+						newBlock.nextBlockID 	= await this.hashed( await this.#calculateNextBlockID( note, newBlock.blockID ) );
 					}
 				}
 				else {
 					this.sit 				= "Calculating for " + details.transType;
-					newBlock.blockID 		= await this.calculateNextBlockID(note, block.blockID );
-					newBlock.nextBlockID 	= await this.hashed( await this.calculateNextBlockID(note, newBlock.blockID ) );
+					newBlock.blockID 		= await this.#calculateNextBlockID(note, block.blockID );
+					newBlock.nextBlockID 	= await this.hashed( await this.#calculateNextBlockID(note, newBlock.blockID ) );
 				}				
 			}
 			else {
-				newBlock.blockID 		= await this.calculateNextBlockID(note, details.blockID );
+				newBlock.blockID 		= await this.#calculateNextBlockID(note, details.blockID );
 				newBlock.formerBlockID = await this.hashed( details.blockID );
 				newBlock.nextBlockID	= "AUTOEXECUTE";
 			}
@@ -21392,10 +21391,10 @@ static Base64 = {
 			
 			
 			this.#isExchangeID			= true;
-			newBlock.exBlockID 			= await this.calculateNextBlockID( currentBlock.exchangeNote, currentBlock.exBlockID );
-			newBlock.exFormerBlockID 	=  await this.calculateFormerBlockID( currentBlock.exchangeNote, newBlock.exBlockID);
+			newBlock.exBlockID 			= await this.#calculateNextBlockID( currentBlock.exchangeNote, currentBlock.exBlockID );
+			newBlock.exFormerBlockID 	=  await this.#calculateFormerBlockID( currentBlock.exchangeNote, newBlock.exBlockID);
 			this.#isExchangeID			= false;
-			newBlock.exNextBlockID 		= await this.calculateNextBlockID( currentBlock.exchangeNote, newBlock.exBlockID );			
+			newBlock.exNextBlockID 		= await this.#calculateNextBlockID( currentBlock.exchangeNote, newBlock.exBlockID );			
 			////alert("Check update 72")
 			/* if( this.l[trivKey] )
 				newBlock.walletHASH 	= this.l[trivKey];
@@ -21677,8 +21676,8 @@ static Base64 = {
 					newBlock 			= JSON.parse( JSON.stringify( block ) );
 					newBlock.formerBlockID = await this.hashed(newBlock.blockID);
 					this.sit 				= "Calculating Block ID For new Block When Type Block Is Found";
-					newBlock.blockID 		= await this.calculateNextBlockID(note, newBlock.blockID);
-					newBlock.nextBlockID	=await this.hashed(await this.calculateNextBlockID(note, newBlock.blockID));
+					newBlock.blockID 		= await this.#calculateNextBlockID(note, newBlock.blockID);
+					newBlock.nextBlockID	=await this.hashed(await this.#calculateNextBlockID(note, newBlock.blockID));
 					newBlock.transType     = "CREATE";
 					newBlock.transValue 	= 0;
 					newBlock.noteValue 	= 0;
@@ -21737,8 +21736,8 @@ static Base64 = {
 					let secret = note.noteSecret;
 					newBlock.formerWalletHASH = newBlock.blockID;
 					this.sit 			= "Calculating Wallet Hashes ";
-					newBlock.walletHASH = await this.calculateNextBlockID(note, newBlock.blockID, 1, true );
-					newBlock.nextWalletHASH = await this.hashed( await this.calculateNextBlockID(note, newBlock.walletHASH, 1, true ));
+					newBlock.walletHASH = await this.#calculateNextBlockID(note, newBlock.blockID, 1, true );
+					newBlock.nextWalletHASH = await this.hashed( await this.#calculateNextBlockID(note, newBlock.walletHASH, 1, true ));
 				}
 				
 				//custom credit blocks must have a GAS handler from which their network is being gassed
@@ -21803,8 +21802,8 @@ static Base64 = {
 			this.seed						= await this.hashed( string );
 			newBlock.formerBlockID 		= "";
 			this.sit 					= "Calculating Next Block ID For New Block ";
-			newBlock.blockID 			= await this.calculateNextBlockID(note, this.seed);
-			newBlock.nextBlockID		= await this.hashed(await this.calculateNextBlockID(note, newBlock.blockID));
+			newBlock.blockID 			= await this.#calculateNextBlockID(note, this.seed);
+			newBlock.nextBlockID		= await this.hashed(await this.#calculateNextBlockID(note, newBlock.blockID));
 			
 			//console.log( "the block IDs: ", "blockID: " + newBlock.blockID, "former: " +newBlock.formerBlockID, "next: " + newBlock.nextBlockID);
 			
@@ -24018,7 +24017,7 @@ static Base64 = {
 					newBlock.productNote.noteProducts.push( productKey ); */
 										
 					/* this.seed 				= newBlock.productBlockID;
-					newBlock.productNextBlockID	= await this.calculateNextBlockID(note); */
+					newBlock.productNextBlockID	= await this.#calculateNextBlockID(note); */
 					
 					//add the product details as agreement to the block.
 					
@@ -24488,7 +24487,7 @@ static Base64 = {
 					newBlock.signRef		=  await this.Sign( signKey, signTxt );
 					
 					newBlock.splitID 		= this.Base64.encode( await this.generateKey(newBlock.blockID.length) ).toString().slice(0, newBlock.blockID.length );
-					newBlock.nextSplitID 	= await this.hashed( await this.calculateNextBlockID(stockNote, newBlock.splitID ) );
+					newBlock.nextSplitID 	= await this.hashed( await this.#calculateNextBlockID(stockNote, newBlock.splitID ) );
 					//
 					
 				}  else if( ( details.transType == "SOLDBOND" || details.transType == "SOLDSTOCK" ) && response && ( response.transType == "BUYSTOCK" || response.transType == "BUYBOND" || response.transType == "INVEST" ) ) {
@@ -25071,10 +25070,10 @@ static Base64 = {
 						note.noteSecret 		= newBlock.exchangeKey;
 						this.sit 				= "Calculating block ID for exchange " + details.transType;
 						this.#isExchangeID		= true;
-						newBlock.exBlockID 	= await this.calculateNextBlockID(newBlock.exchangeNote);
+						newBlock.exBlockID 	= await this.#calculateNextBlockID(newBlock.exchangeNote);
 						this.#isExchangeID		= false;
-						newBlock.exFormerBlockID = await this.calculateFormerBlockID(newBlock.exchangeNote, newBlock.exBlockID);
-						newBlock.exNextBlockID = await this.calculateNextBlockID(note, newBlock.exBlockID );
+						newBlock.exFormerBlockID = await this.#calculateFormerBlockID(newBlock.exchangeNote, newBlock.exBlockID);
+						newBlock.exNextBlockID = await this.#calculateNextBlockID(note, newBlock.exBlockID );
 						
 						note.noteSecret 		= secret;
 						
@@ -25088,10 +25087,10 @@ static Base64 = {
 						this.sit 				= "Calculating Block ID for Exchange " + details.transType;
 						
 						this.#isExchangeID		= true;
-						newBlock.exBlockID 	= await this.calculateNextBlockID(newBlock.exchangeNote, sellBlock.exBlockID);
-						newBlock.exFormerBlockID = await this.calculateFormerBlockID( newBlock.exchangeNote, newBlock.exBlockID );
+						newBlock.exBlockID 	= await this.#calculateNextBlockID(newBlock.exchangeNote, sellBlock.exBlockID);
+						newBlock.exFormerBlockID = await this.#calculateFormerBlockID( newBlock.exchangeNote, newBlock.exBlockID );
 						this.#isExchangeID		= false;
-						newBlock.exNextBlockID	= await this.calculateNextBlockID(note, newBlock.exBlockID );
+						newBlock.exNextBlockID	= await this.#calculateNextBlockID(note, newBlock.exBlockID );
 						
 						
 						//adding the total units.
@@ -26838,7 +26837,7 @@ static Base64 = {
 				}
 				
 				newBlock.splitID 		= this.Base64.encode( await this.generateKey( newBlock.blockID.length ) ).toString().slice(0, newBlock.blockID.length );
-				newBlock.nextSplitID 	= await this.hashed( await this.calculateNextBlockID(this.#splitNote, newBlock.splitID ) );
+				newBlock.nextSplitID 	= await this.hashed( await this.#calculateNextBlockID(this.#splitNote, newBlock.splitID ) );
 			}
 		}
 
@@ -27141,7 +27140,7 @@ static Base64 = {
 				newBlock.recipient 		= await this.encrypt( string, details.recipient );
 			}
 			newBlock.splitID			= this.Base64.encode( await this.generateKey(newBlock.blockID.length ) ).toString().slice(0, newBlock.blockID.length );
-			newBlock.nextSplitID 		= await this.hashed( await this.calculateNextBlockID(note, newBlock.splitID ) );
+			newBlock.nextSplitID 		= await this.hashed( await this.#calculateNextBlockID(note, newBlock.splitID ) );
 		} else if( response && response.transType == "CREDIT"  && details.transType == "GETCREDIT" && response.agreement ){
 			
 			if( typeof response.agreement == "object" && response.agreement.agreeType == "PRODUCT" ) {
@@ -27347,10 +27346,10 @@ static Base64 = {
 			
 			
 			this.#isProductID				= true;
-			newBlock.productBlockID 		= await this.calculateNextBlockID( this.#productBlock.productNote, newBlock.productBlockID );
-			newBlock.productFormerBlockID 	= await this.calculateFormerBlockID( this.#productBlock.productNote, newBlock.productBlockID );
+			newBlock.productBlockID 		= await this.#calculateNextBlockID( this.#productBlock.productNote, newBlock.productBlockID );
+			newBlock.productFormerBlockID 	= await this.#calculateFormerBlockID( this.#productBlock.productNote, newBlock.productBlockID );
 			this.#isProductID				= false;
-			newBlock.productNextBlockID 	=  await this.calculateNextBlockID( this.#productBlock.productNote, newBlock.productBlockID );
+			newBlock.productNextBlockID 	=  await this.#calculateNextBlockID( this.#productBlock.productNote, newBlock.productBlockID );
 		
 			/* var string 					= this.#productBlock.productNote.exchangeID;
 			trivKey      					= await this.hashed( string );
@@ -29868,7 +29867,7 @@ static Base64 = {
 		// ── Step 8: split IDs ──
 		building.splitID     = this.Base64.encode(await this.generateKey(32))
 									.toString().slice(0, 32);
-		building.nextSplitID = await this.hashed(await this.calculateNextBlockID(bondNote, building.splitID));
+		building.nextSplitID = await this.hashed(await this.#calculateNextBlockID(bondNote, building.splitID));
 
 		// ── Step 9: clean up the public agreement view ──
 		const signKey = agreement.budgetKey;
@@ -30046,7 +30045,7 @@ static Base64 = {
 		// ── Step 8: split IDs ──
 		building.splitID     = this.Base64.encode(await this.generateKey(32))
 									.toString().slice(0, 32);
-		building.nextSplitID = await this.hashed(await this.calculateNextBlockID(stockNote, building.splitID));
+		building.nextSplitID = await this.hashed(await this.#calculateNextBlockID(stockNote, building.splitID));
 
 		// ── Step 9: clean up the public agreement view ──
 		signKey = agreement.budgetKey;
@@ -31275,10 +31274,10 @@ static Base64 = {
 		const {agreement, note, newBlock, formerHash, formerHashB } = ctx;
 		
 		let blockSpace 				= Object.assign( this.defaultBlock );
-		blockSpace.blockID 			= await this.calculateNextBlockID(note, newBlock.blockID);
+		blockSpace.blockID 			= await this.#calculateNextBlockID(note, newBlock.blockID);
 		blockSpace.transFormular 	= this.generateRandomNumberAsString(32);
 		blockSpace.transSalt 		= await this.generateKey(256);
-		blockSpace.nextBlockID 		= await this.hashed( await this.calculateNextBlockID( note, blockSpace.blockID ), blockSpace.transSalt, blockSpace.transFormular );
+		blockSpace.nextBlockID 		= await this.hashed( await this.#calculateNextBlockID( note, blockSpace.blockID ), blockSpace.transSalt, blockSpace.transFormular );
 		blockSpace.formerBlockID 	= await this.hashed( newBlock.blockID, blockSpace.transSalt, blockSpace.transFormular );
 		blockSpace.transValue 		= 0;
 		blockSpace.noteValue 		= note.noteValue;
@@ -33227,24 +33226,24 @@ static Base64 = {
 
 		if (parent) {
 			const anchor = ctx.viaSplit ? parent.splitID : parent.blockID;
-			nb.blockID       = await this.#chainNextID(secret, anchor);
+			nb.blockID       = await this.#calculateNextBlockID(note, anchor);
 			nb.formerBlockID = await this.#saltedHash(anchor, salt, formular);
 			if (ctx.viaSplit) nb.splitOf = parent.blockID;
 		} else {
-			nb.blockID       = await this.#chainNextID(secret, "genesis|" + this.#txRandom(24));
+			nb.blockID       = await this.#calculateNextBlockID(note);
 			nb.formerBlockID = "";
 		}
-		nb.nextBlockID = await this.#saltedHash(await this.#chainNextID(secret, nb.blockID), salt, formular);
+		nb.nextBlockID = await this.#saltedHash(await this.#calculateNextBlockID(note, nb.blockID), salt, formular);
 		note.blockID   = nb.blockID;
 		nb.chainTag    = await this.#chainTag(secret);
 
 		const walletKey = "wallet|" + note.walletID;
-		const wTip = await this.#advanceTip("walletHASH", walletKey,
+		const wTip = await this.#advanceTip("walletHASH", note,
 			parent && parent.walletHASH ? parent.walletHASH : "genesis|" + note.walletID);
 		if (wTip) {
 			nb.walletHASH       = wTip.id;
 			nb.formerWalletHASH = await this.#saltedHash(wTip.prev, salt, formular);
-			nb.nextWalletHASH   = await this.#saltedHash(await this.#chainNextID(walletKey, wTip.id), salt, formular);
+			nb.nextWalletHASH   = await this.#saltedHash(await this.#calculateNextBlockID(note, wTip.id, 1, true), salt, formular);
 		}
 
 		if (nb.exchangeNote && nb.exchangeNote.exchangeKey && nb.exchangeNote.exchangeID) {
@@ -33252,7 +33251,7 @@ static Base64 = {
 			if (t) {
 				nb.exFormerBlockID = t.prev;
 				nb.exBlockID       = t.id;
-				nb.exNextBlockID   = await this.#chainNextID(nb.exchangeNote.exchangeKey, t.id);
+				nb.exNextBlockID   = await this.#calculateNextBlockID(nb.exchangeNote, t.id);
 			}
 		}
 		if (nb.productID && nb.productNote && nb.productNote.exchangeKey && nb.productNote.exchangeID) {
@@ -33260,7 +33259,7 @@ static Base64 = {
 			if (t) {
 				nb.productFormerBlockID = t.prev;
 				nb.productBlockID       = t.id;
-				nb.productNextBlockID   = await this.#chainNextID(nb.productNote.exchangeKey, t.id);
+				nb.productNextBlockID   = await this.#calculateNextBlockID(nb.productNote, t.id);
 			}
 		}
 
@@ -35202,10 +35201,10 @@ static Base64 = {
 		if( ! this.#note && this.s.currentNote )
 			this.#note 		= await this.#getCurrentNote();
 		
-		let walletHASH 	= await this.calculateNextBlockID( this.#note, referenceBlock.walletHASH, 1, true );
+		let walletHASH 	= await this.#calculateNextBlockID( this.#note, referenceBlock.walletHASH, 1, true );
 		
 		if( ! walletHASH && this.lastWalletHash != walletHASH ){
-			walletHASH 	= await this.calculateNextBlockID( this.#note, false, 1, true );
+			walletHASH 	= await this.#calculateNextBlockID( this.#note, false, 1, true );
 		}
 
 		if( this.lastWalletHash == walletHASH )
@@ -35378,10 +35377,39 @@ static Base64 = {
 			return false;
 		}
 
-		return await this.calculateNextBlockID( this.#note, seed, depth, walletID, run );
+		return await this.#calculateNextBlockID( this.#note, seed, depth, walletID, run );
 	}
+
+	static #blockEncrypt(data, iv, key){
+		const encrypted = CryptoJS.AES.encrypt(
+			"Your text to encrypt",
+			key,
+			{
+				iv: iv,
+				mode: CryptoJS.mode.CBC,
+				padding: CryptoJS.pad.Pkcs7
+			}
+		);
+		return  encrypted.ciphertext.toString(CryptoJS.enc.Hex);	
+	}
+
+	static #blockDecrypt(ciphertext, iv, key){
+		const decrypted = CryptoJS.AES.decrypt(
+			{
+				ciphertext: CryptoJS.enc.Hex.parse(ciphertext)
+			},
+			key,
+			{
+				iv: iv,
+				mode: CryptoJS.mode.CBC,
+				padding: CryptoJS.pad.Pkcs7
+			}
+		);
+		return decrypted.toString(CryptoJS.enc.Utf8);
+	}
+
 	//Scriptbill function can help us trace the blocks that belong to a particular note
-	static async calculateNextBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
+	static async #calculateNextBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
 		//console.log("calculateNextBlockID running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] = "calculateNextBlockID";
 		if( ! this.runned )
@@ -35413,17 +35441,20 @@ static Base64 = {
 				//console.log( "FUNC: calculateNextBlockID: Params: noteSecret: " + note.noteSecret + " seed: " + this.seed + " runned: " + ++this.runned );
 				
 				if( run >= depth ) {
-					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					let value = await this.encrypt( seed, key );
-					value = CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
 
-					if( this.#isProductID || this.#isExchangeID || walletID ){
+					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
+					let iv 		= CryptoJS.enc.Hex.parse( key );
+					let value   = this.#blockEncrypt( seed, iv, key );
+					//value = CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
+					//console.log( this.#isProductID || this.#isExchangeID || this.#isWalletHASH, seed, note.noteSecret, id );
+
+					if( this.#isProductID || this.#isExchangeID || this.#isWalletHASH ){
 						let client = this.createClient();
 						if( this.#isProductID){
 							const {data} = await client.from("blocks").select("*").eq("productBlockID", value).select();
 
 							if( data && data.length ){
-								return await this.calculateNextBlockID(note, value, depth, walletID, run );
+								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
 							}
 						}
 
@@ -35431,7 +35462,7 @@ static Base64 = {
 							const {data} = await client.from("blocks").select("*").eq("exBlockID", value).select();
 
 							if( data && data.length ){
-								return await this.calculateNextBlockID(note, value, depth, walletID, run );
+								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
 							}
 						}
 
@@ -35439,7 +35470,7 @@ static Base64 = {
 							const {data} = await client.from("blocks").select("*").eq("walletHASH", value).select();
 
 							if( data && data.length ){
-								return await this.calculateNextBlockID(note, value, depth, walletID, run );
+								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
 							}
 						}
 					}
@@ -35447,10 +35478,11 @@ static Base64 = {
 				}
 				else {
 					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					seed 	= await this.encrypt( seed, key );
-					seed 	= CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
+					let iv 		= Crypto.enc.Hex.parse(key);
+					seed 		= this.#blockEncrypt( seed, iv, key );
+					//seed 		= CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
 					run++;
-					return await this.calculateNextBlockID( note, seed, depth, walletID, run );				
+					return await this.#calculateNextBlockID( note, seed, depth, walletID, run );			
 				}
 			} else {
 				return seed;
@@ -35463,7 +35495,7 @@ static Base64 = {
 		
 	}
 	
-	static async calculateFormerBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
+	static async #calculateFormerBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
 		//console.log("calculateFormerBlockID running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "calculateFormerBlockID";
 		if( ! this.frunned )
@@ -35494,19 +35526,20 @@ static Base64 = {
 			
 			//console.log( "FUNC: calculateFormerBlockID: Params: noteKey: " + this.#note.noteKey + " seed: " + this.seed + " runned: " + ++this.frunned );
 			let key 	= walletID ? note.walletID : await this.getPublicKey(id);
+			let iv 		= CryptoJS.enc.Hex.parse(key);
 			if( run == depth ) {
-				let value = await this.decrypt( seed, key );
+				let value = this.#blockDecrypt( seed, iv, key );
 				return value;
 			}
 			else {
-				seed = await this.decrypt( seed, key );
+				seed = this.#blockDecrypt( seed, iv, key );
 				seed = parseInt( seed );
 				
 				if( seed )
 					return seed;
 				
 				run++;
-				this.calculateFormerBlockID( note, seed, depth, walletID, run );	
+				this.#calculateFormerBlockID( note, seed, depth, walletID, run );	
 			}
 		} else {
 			return seed;
@@ -37165,15 +37198,16 @@ static Base64 = {
 	static async createScriptbillBudgetItem( budgetID ){
 		//console.log("createScriptbillBudgetItem running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "createScriptbillBudgetItem";
-				
+		console.log(`Inside create item`)		
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
 		
 		if( ! this.#note ) return false;
-		
+		console.log("note 1");
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length || ! this.#note.budgetID ){
 			this.errorMessage("Only notes that has budgets can update an Item on a budget");
 		}
+		console.log("note 2");
 		
 		this.#budgetSecret 			= false;
 		
@@ -37206,16 +37240,19 @@ static Base64 = {
 			
 			return false;
 		}
+		console.log("note 3");
 		let budgetBlock 		= await this.getCurrentBudgetBlock( budgetID );
 		
 		if( ! budgetBlock || ! budgetBlock.agreement || ! budgetBlock.agreement.budgetType ) {
 			this.errorMessage("No Budget Block was Found Associated with the supplied budgetID  " + budgetID );
 			return false;
 		}
+		console.log("note 4");
 		
 		if( budgetBlock.agreement.budgetType == "business" ){
 			if( ! this.defaultItem.itemProduct ){
 				this.errorMessage("The Product ID or Product IDs that this Item would affect is not listed. This is a requirement for a Business Budget Type");
+				console.log("note 5, no product");
 				return false;
 			} else if(this.defaultItem.itemProduct != "ADVERT"){
 				let productIDs 		= this.defaultItem.itemProduct.split(',');
@@ -37235,6 +37272,7 @@ static Base64 = {
 					this.errorMessage("We found at least one product ID Supplied not belonging to a budget ID Supplied. Product ID affected: " + (productID ? productID : "" ) + " Budget ID Supplied: " + budgetID );
 					return false;
 				}
+				console.log("note 6");
 			}
 		}
 		
@@ -37243,8 +37281,11 @@ static Base64 = {
 		if( ! this.defaultItem.scriptbillAddress && this.defaultItem.itemProduct != "ADVERT" ){
 			//if there is no Scriptbill address in item record, then we check if there IS
 			//a phone number or email to send the funds to.
-			if( ! this.defaultItem.businessPhone || ! this.defaultItem.businessEmail ) return false;
-			
+			if( ! this.defaultItem.businessPhone || ! this.defaultItem.businessEmail ) {
+				this.errorMessage(`No Scriptbill Address was supplied to execute this item to. Business phones or emial are required!!!`);
+				return false;
+			}
+			console.log("note 7");
 			contact 	= this.defaultItem.businessPhone || this.defaultItem.businessEmail;
 			let note 	= JSON.parse( JSON.stringify( this.#note ) );
 			if( this.defaultItem.itemCredit && this.defaultItem.itemCredit.includes('CRD') )
@@ -37265,6 +37306,7 @@ static Base64 = {
 					if( ! this.defaultItem.data ){
 						this.defaultItem.data = {};
 					}
+					console.log("note 8");
 					let transKey 				= await this.generateKey(10);
 					var string 					= contact + transKey;
 					this.defaultItem.data.note = await this.encrypt( JSON.stringify( this.#note ), await this.hashed( string ));
@@ -37279,17 +37321,20 @@ static Base64 = {
 					let $block = await this.generateScriptbillTransactionBlock(details);
 					
 					if( $block && $block.blockID && $block.transType == "ADDITEM" ){
+						console.log("note 10");
 						block.transKey = transKey;
 						this.successMessage("Item Successfully Added, Check the transKey handler on the Block and send it to the recipient. He will need it to receive fund from this budget Item since the recipient do not have a Scriptbill note" );
 					}
 					
 					return $block;
 				} else {
+					console.log("note 9");
 					this.errorMessage("Could not create recipient note.");
 					return false;
 				}
 			});
 		} else {
+		console.log("note 11");
 			let details 	= JSON.parse( JSON.stringify( this.defaultBlock ) );		
 			details.recipient 		= this.defaultItem.scriptbillAddress;
 			details.transType      = "ADDITEM";

@@ -434,7 +434,7 @@
         </div>
          <div class="form-group" id="unitContainer" style="display:none;">
                 <label for="productUnit">How Many Units</label>
-                <input type="number" value="" class="form-control" data-bv-field="productUnit" id="productUnit" required placeholder="1000">
+                <input type="number" value="1000" class="form-control" data-bv-field="productUnit" id="productUnit" required placeholder="1000">
 				<p class="text-3 text-muted">Product Units this budget item would affect.</p>
         </div>
 
@@ -453,13 +453,13 @@
 
               <div class="hidden form-group">
                   <div class="form-group">
-                    <label for="storeName">Advert Header</label>
-                    <input type="text" value="" class="form-control" data-bv-field="storeName" id="storeName" required placeholder="Enter the advert header">
+                    <label for="adsHeader">Advert Header</label>
+                    <input type="text" value="" class="form-control" data-bv-field="adsHeader" id="adsHeader" required placeholder="Enter the advert header">
                   </div> 
-                  <div class="form-group">
+                  <!--<div class="form-group">
                     <label for="storeAddress">Store Address</label>
                     <input type="text" value="" class="form-control" data-bv-field="storeAddress" id="storeAddress" required placeholder="Enter Area Store or Business is Located">
-                  </div>
+                  </div>-->
                   <div class="form-group">
                     <label for="postUrl">Post url</label>
                     <input type="url" value="" class="form-control" data-bv-field="postUrl" id="postUrl" placeholder="https://post-url.com">
@@ -507,9 +507,9 @@
                   <span id="publish-calculation"></span>
                   </div>
                   <div class="form-group">
-                      <label for="agreeConfig">Advert Scope</label>
+                      <label for="adsCountry">Advert Scope</label>
                     <div id="avert-scope-placeholder"></div>
-                    <select class="custom-select" id="agreeConfig" name="country_id">
+                    <select class="custom-select" id="adsCountry" name="country_id">
                     <option value="world"> World Wide </option>
                     <option value="Aaland Islands">Aaland Islands</option>
                     <option value="Afghanistan">Afghanistan</option>

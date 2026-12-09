@@ -9724,6 +9724,8 @@ if( location.href.includes( sellProduct )){
 				this.value = formatCurrency( this.value );
 			}
 
+			console.log("agreement: ", agree );
+
 			somer.oninput = function(){
 				/*let value = this.value.replaceAll(',','').split('.');
 						
@@ -9805,6 +9807,7 @@ if( location.href.includes( sellProduct )){
 
 			agree.onchange = function(e){
 				e.preventDefault();
+				alert(this.value);
 				if( this.value == 'returnPeriodic' ){
 					periodic.parentElement.parentElement.style.display 	= "block";
 					somer.parentElement.style.display 		= "none";
@@ -10105,6 +10108,7 @@ if( location.href.includes( createItem )){
 		let note 		= JSON.parse( Scriptbill.s.currentNote );
 		
 		fetch("/currencies.json").then( resp =>{ return resp.json(); } ).then( async result =>{
+			
 			let enddate	 	= document.getElementById("paymentDue");
 			let execDate 	= document.getElementById("executionDate");
 			let recipient	= document.getElementById("productName");
@@ -10129,7 +10133,8 @@ if( location.href.includes( createItem )){
 			let somer		= document.getElementById("somer");
 			let amount		= document.getElementById("amount");			
 			let units		= document.getElementById("units");			
-			let agree		= document.getElementById("agreeConfig");			
+			let agree		= document.getElementById("agreeConfig");
+			let adsCountry = document.getElementById("adsCountry");		
 			let recieve			= document.getElementById("recipientGets");
 			let sendCur			= document.getElementById("sellerCurrency");		
 			let repCur			= document.getElementById("recipientCurrency");
@@ -10139,6 +10144,8 @@ if( location.href.includes( createItem )){
 			let productUnit		= document.getElementById("productUnit");
 			let bank			= document.getElementById("bank");
 			let bankNameDiv			= document.getElementById("bankNameDiv");
+			let accNumberDiv			= document.getElementById("accNumberDiv");
+			let accNameDiv			= document.getElementById("accNameDiv");
 			let bankName			= document.getElementById("bankName");
 			let accNumber			= document.getElementById("accNumber");
 			let accName			= document.getElementById("accName");
@@ -10160,10 +10167,14 @@ if( location.href.includes( createItem )){
 			bank.addEventListener("click", function(){
 				if( this.checked){
 					bankNameDiv.style.display = "block";
+					accNumberDiv.style.display = "block";
+					accNameDiv.style.display = "block";
 					storeAdd.parentElement.style.display = "none";
 				}
 				else {
 					bankNameDiv.style.display = "none";
+					accNumberDiv.style.display = "none";
+					accNameDiv.style.display = "none";
 					storeAdd.parentElement.style.display = "block";
 				}
 			});
@@ -10307,7 +10318,7 @@ if( location.href.includes( createItem )){
 				inner[0].children[0].children[0].children[1].children[0].children[0].children[0].innerHTML = '<i class=" currency-flag currency-flag-'+test.toLowerCase()+' mr-1"></i>&nbsp;' + test.toUpperCase();
 				sendCur.querySelector("option[value='"+test+"']").setAttribute("selected", "selected");
 			}
-
+			console.log("agreement: ", agree );
 			agree.onchange = function(e){
 				e.preventDefault();
 				if( this.value == 'returnPeriodic' ){
@@ -10359,6 +10370,14 @@ if( location.href.includes( createItem )){
 				}
 			}
 			
+			product.addEventListener("input", function(){
+				if(productUnit.parentElement.style.display == "none" && this.value ){
+					productUnit.parentElement.style.display = "block";
+				}
+				else if(! this.value ){
+					productUnit.parentElement.style.display = "none";
+				}
+			});
 				
 			
 			button.onclick 		= async function(e){
@@ -10377,6 +10396,16 @@ if( location.href.includes( createItem )){
 					await Scriptbill.createAlert( "You'll Need to Configure the agreement for your item" );
 					return;
 				}
+
+				if( product.value ){
+					itemConfig.itemProduct = product.value;
+
+					if( ! productUnit.value ){
+						await Scriptbill.createAlert("Enter the Product Units to be affected by this budget Item");
+						return;
+					} 
+					itemConfig.productUnit 	= productUnit.value;
+				}
 				
 				if( ! storeName.value ){
 					await Scriptbill.createAlert("You need a unique name for your budget item");
@@ -10386,12 +10415,46 @@ if( location.href.includes( createItem )){
 					itemConfig.itemName 	= storeName.value;
 				}
 				
-				if( ! storeAdd.value ){
+				if( ! storeAdd.value && ! bank.checked ){
 					await Scriptbill.createAlert("You need a note address for your budget item, used to direct the execution of your item to a particular note. This must be a credit note or a product note.");
 					return;
 				} else {
-					sendConfig.sendAddress = storeAdd.value;
-					itemConfig.scriptbillAddress = storeAdd.value;
+					if( storeAdd.value && ! bank.checked ){
+						sendConfig.sendAddress = storeAdd.value;
+						itemConfig.scriptbillAddress = storeAdd.value;
+					}
+					else if( bank.checked ){
+
+						if( bankName.value )
+							sendConfig.bankName = bankName.value;
+
+						else {
+							await Scriptbill.createAlert(`Bank Name required if you selected to transfer to bank`);
+							return;
+						}
+
+						if( accName.value )
+							sendConfig.accName = accName.value;
+
+						else {
+							await Scriptbill.createAlert(`Account Name required if you selected to transfer to bank`);
+							return;
+						
+
+						if( accNumber.value )
+							sendConfig.accNumber = accNumber.value
+
+						else {
+							await Scriptbill.createAlert(`Account Number required if you selected to transfer to bank`);
+							return;
+						}
+
+						itemConfig.bankDetails = {
+							bankName: sendConfig.bankName,
+							accountNumber: sendConfig.accNumber,
+							accountName: sendConfig.accName
+						};
+					}
 				}
 				
 				sendConfig.agreementType 		= agree.value;
@@ -10497,6 +10560,36 @@ if( location.href.includes( createItem )){
 					await Scriptbill.createAlert(" enter a Product Name!");
 					return;
 				}
+
+				if( itemType.value){
+					itemConfig.itemType = itemType.value;
+
+					if( itemType.value == "ADVERT"){
+						itemConfig.agreement = JSON.parse( JSON.stringify( Scriptbill.adsConfig ));
+						if( ! product.value ){
+							await Scriptbill.createAlert("You need a active product to create an advert item, please create the product and try again.");
+							return;
+						}
+						else {
+							let productBlock = await Scriptbill.getCurrentProductBlock( product.value );
+
+							if( ! productBlock ){
+								await Scriptbill.createAlert(`Couldn't find product with this ID: ${product.value} in the Scriptbank network. Create a valid product and try again.`);
+								return;
+							}
+							itemConfig.agreement.productID = product.value;
+							itemConfig.agreement.viewers = viewNumber.value;
+							itemConfig.agreement.viewersShare = viewShare.value;
+							itemConfig.agreement.publishers = pubNumber.value;
+							itemConfig.agreement.publishShare = pubShare.value;
+							itemConfig.agreement.scope 		= adsCountry.value;
+							itemConfig.agreement.publishersClick = pubClick.value;
+							itemConfig.agreement.video 			= videoUrl.value;
+							itemConfig.agreement.banner 		= postUrl.value;
+
+						}
+					}
+				}
 				
 				if( isPeriodic.value == "yes" ){
 					sendConfig.isPeriodicItem 	= isPeriodic.value;
@@ -10577,14 +10670,15 @@ if( location.href.includes( createItem )){
 						keys 		= keys.reverse();
 						document.getElementById("error").innerHTML = error[keys[0]];
 						setTimeout(()=>{
-							location.reload();
+							this.removeAttribute("disabled");
+							this.innerText = "Create Budget Item";
 						}, 10000);
 					}
 				});			
 			} 		
 			//sendCur.setAttribute("disabled", "disabled");		
-			
-		});
+		}
+	});
 		removeLoadingDiv();
 		window.jQuery(function() {
 			'use strict';
@@ -11913,13 +12007,13 @@ if( location.href.includes( sellWebsite )){
 		let imageShow	= document.getElementById("rankImage");
 		let productShow	= document.getElementById("productNameView");
 		let storeShow	= document.getElementById("storeNameView");
-		let desc		= document.getElementById("description");
+		let desc		= document.getElementById("description");*/
 		let periodic	= document.getElementById("periodic");
 		let periodSpan 	= document.getElementById("PeriodSpan");
-		let somer		= document.getElementById("somer") */;
+		let somer		= document.getElementById("somer"); 
 		let amount		= document.getElementById("amount");			
 		//let units		= document.getElementById("units");			
-		//let agree		= document.getElementById("agreeConfig");			
+		let agree		= document.getElementById("agreeConfig");			
 		let recieve			= document.getElementById("recipientGets");
 		let sendCur			= document.getElementById("sellerCurrency");		
 		let repCur			= document.getElementById("recipientCurrency");
@@ -15290,7 +15384,7 @@ function outputTransaction(el = false, sym = "$"){
 			});
 
 			close.addEventListener("click", function(){
-				createAds.remove();
+				createAdv.remove();
 				updateProd.remove();
 			})
 		} 
