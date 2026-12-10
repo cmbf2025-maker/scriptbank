@@ -36,8 +36,8 @@
 		PROFITRECIEVE: { from: ["PROFITSHARING"], cap: () => 1 },
 		STOCKRECIEVE:  { from: ["STOCKPAY", "QUOTESTOCK"], cap: () => 1 },
 		BONDRECIEVE:   { from: ["BONDPAY", "QUOTEBOND"], cap: () => 1 },
-		VIEWADVERT:    { from: ["ADVERT"], cap: (s) => Math.max(1, parseInt(s.agreement && s.agreement.viewers) || 1) },
-		PUBLISHADVERT: { from: ["ADVERT"], cap: () => Infinity },
+		VIEWADVERT:    { from: ["ADVERT", "VIEWADVERT"], cap: () => Infinity },   // limits are checked in #checkAdvertPayout
+		PUBLISHADVERT: { from: ["VIEWADVERT"], cap: () => Infinity },             // claimed from the publisher's own direct view
 		MERGE:         { from: ["SPLIT"], cap: () => 1 },
 		GETCREDIT:     { from: ["CREDIT"], cap: (s) => parseInt(s.agreement && s.agreement.units) || Infinity },
 		SOLDSTOCK:     { from: ["BUYSTOCK"], cap: () => 1 },
@@ -61,7 +61,10 @@
 		"lastSalt", "lastFormular", "budgetKey", "budgetSign", "productSign", "businessKey", "businessSign",
 		"shareholderKey", "saleKey", "profitKey", "advertPublishers", "viewerID", "voteID", "weight", "investBasis",
 		"withdrawAccount", "loanValue", "lastBlockHash", "lastNoteHash", "defaultKey", "recievedIDs", "nextWalletHASH",
-		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress"];
+		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress",
+		// loan chain (loanSign is left out: it signs the blockID and is checked on its own)
+		"loanWallet", "loanPrev", "loanSeq", "walletLoan", "walletBorrowed", "walletRepaid", "walletLate", "principalPaid",
+		"advertRoot"];
 
 	
 
@@ -6601,6 +6604,8 @@ WITH CHECK (
 		banner 		: "",//this is the url of the banner that this advert represent.
 		video 		: "",//this is the url of the video that will show this ads.
 		interest 	: [],//an array of interest that you are targetting with your advert
+		duration 	: "30 Days",//how long the advert runs. After that nobody is paid from it and the network stops passing it on; publish a new advert to renew.
+		viewerRule 	: "deposit",//who can view: "deposit" (a confirmed deposit on their note) or "any".
 	};
 	static async createAdvert(value){
 		if( ! this.#note && this.s.currentNote )
@@ -12154,10 +12159,39 @@ static Base64 = {
 				"raw"					: rawOut
 			};
 
+			// Loan-chain columns (added by the loan-chain ALTER TABLE). Sent only for blocks that are part of
+			// a wallet loan chain, so servers without these columns keep saving every other block normally.
+			const LOAN_COLUMNS = ["loanWallet", "loanSign", "loanPrev", "loanSeq", "walletLoan",
+				"walletBorrowed", "walletRepaid", "walletLate", "principalPaid"];
+			if (block.loanWallet) {
+				Object.assign(blockPayload, {
+					"loanWallet"        : nz(block.loanWallet),
+					"loanSign"          : nz(block.loanSign),
+					"loanPrev"          : block.loanPrev ?? "",          // "" (not null) for a wallet's first link
+					"loanSeq"           : block.loanSeq ?? null,
+					"walletLoan"        : block.walletLoan ?? 0,
+					"walletBorrowed"    : block.walletBorrowed ?? 0,
+					"walletRepaid"      : block.walletRepaid ?? 0,
+					"walletLate"        : block.walletLate ?? 0,
+					"principalPaid"     : block.principalPaid ?? 0,
+				});
+			}
+
 			// Priority order: blockID, then productBlockID (if present), then exBlockID
 			const blockLookupIDs = [block.blockID, block.productBlockID, block.exBlockID];
 
-			const blockRes = await this.saveRow(client, 'blocks', 'blockID', blockLookupIDs, blockPayload);
+			let blockRes = await this.saveRow(client, 'blocks', 'blockID', blockLookupIDs, blockPayload);
+
+			// A server that hasn't run the ALTER TABLE yet rejects the unknown columns. Save the block without
+			// them instead of falling through to the ID-regeneration fallback below. The full block, loan
+			// fields included, is still stored in "raw".
+			const missingColumn = (r) => !!(r && r.error && (r.error.code === "42703" || r.error.code === "PGRST204" ||
+				/column/i.test(String(r.error.message || ""))));
+			if (missingColumn(blockRes) && LOAN_COLUMNS.some((k) => k in blockPayload)) {
+				console.warn("[saveBlock] this server has no loan-chain columns yet; saving without them (they stay in raw)");
+				LOAN_COLUMNS.forEach((k) => delete blockPayload[k]);
+				blockRes = await this.saveRow(client, 'blocks', 'blockID', blockLookupIDs, blockPayload);
+			}
 			let data = blockRes.data;
 
 			// The blockID actually stored in the DB (may be an existing one matched via
@@ -14196,6 +14230,15 @@ static Base64 = {
 			}
 		}
 		if (response.creditDraw && !["BUYPRODUCT", "PRODUCTSUB"].includes(type)) return "creditDraw is not allowed on " + type;
+		if (type === "ADVERT") {
+			const a = response.agreement || {};
+			const t = this.#n(response.transTime);
+			if (!(this.#n(a.expiry) > t)) return "an advert needs an expiry after its creation time";
+			if (this.#n(a.expiry) - t > this.#ADVERT_MAX_DURATION) return "an advert can't run longer than a year";
+			if (this.#n(a.viewersShare) < 0 || this.#n(a.publishShare) < 0 || this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) {
+				return "advert shares must be between 0 and 100% in total";
+			}
+		}
 
 		
 
@@ -14230,8 +14273,8 @@ static Base64 = {
 			if (type === "VIEWADVERT" && (!response.viewerID || same.some((x) => x.viewerID === response.viewerID))) {
 				return "this note was already paid for viewing this advert";
 			}
-			if (sender.transType === "ADVERT") {
-				const e = this.#checkAdvertPayout(sender, response, same);
+			if (type === "VIEWADVERT" || type === "PUBLISHADVERT") {
+				const e = await this.#checkAdvertPayout(sender, response);
 				if (e) return e;
 			}
 			if (type === "EXCHANGE" && Math.abs(this.#n(response.transValue) - this.#n(sender.buyAmount)) > 1e-9) {
@@ -14258,20 +14301,122 @@ static Base64 = {
 		return null;
 	}
 
-	static #checkAdvertPayout(sender, response, same) {
-		const a = sender.agreement || {};
-		const value = this.#n(sender.transValue);
-		const viewers = Math.max(1, parseInt(a.viewers) || 1);
-		if (this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) return "advert shares exceed 100%";
-		if (response.transType === "VIEWADVERT") {
-			const share = value * this.#n(a.viewersShare) / viewers;
-			if (Math.abs(this.#n(response.transValue) - share) > 1e-9) return "view payout does not match the advert";
+	// ═══════════════════════════ ADVERT RULES ═══════════════════════════
+	// Model: the product owner's ADVERT holds the budget. A direct viewer views the ADVERT and is paid the
+	// viewer share; their VIEWADVERT is also their publish point. People who view through a publish point
+	// (referred views) aren't paid; the publisher is, through PUBLISHADVERT. No republishing: only a direct
+	// view can be a publish point. Every VIEWADVERT and PUBLISHADVERT carries advertRoot (the ADVERT's
+	// blockID). Nothing is paid once the advert's agreement.expiry has passed.
+	static #ADVERT_MAX_DURATION = 366 * 24 * 60 * 60 * 1000;
+
+	// Rows from the main server's blocks table. Keys starting "raw->>" filter inside the stored block.
+	// Returns null when the server can't be reached, so callers can refuse instead of guessing.
+	static async #blockRows(filters, columns = "blockID, transTime") {
+		const client = this.createClient();
+		if (!client) return null;
+		let q = client.from("blocks").select(columns);
+		for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+		const { data, error } = await q.limit(10000);
+		if (error) { console.error(error); return null; }
+		return data || [];
+	}
+	static #liveBefore(rows, t, exceptID) {
+		return (rows || []).filter((r) => r && r.blockID && r.blockID !== exceptID && !this.isRejectedBlock(r.blockID)
+			&& (t === undefined || this.#n(r.transTime) < t));
+	}
+
+	// Who may view (and so be counted). The advertiser picks the rule in agreement.viewerRule; the
+	// default, "deposit", needs a billed DEPOSIT on the viewer's own chain before the view.
+	static async #viewerEligible(viewer, a) {
+		const rule = (a && a.viewerRule) || "deposit";
+		if (rule === "any") return null;
+		if (rule === "deposit") {
+			if (!viewer.chainTag) return "viewer has no chainTag";
+			const rows = await this.#blockRows({ transType: "DEPOSIT", "raw->>chainTag": viewer.chainTag }, "raw");
+			if (!rows) return "can't check the viewer's deposits right now";
+			const ok = rows.map((r) => r && r.raw).some((d) => d && d.billed === true && !this.isRejectedBlock(d.blockID)
+				&& this.#n(d.transTime) < this.#n(viewer.transTime));
+			return ok ? null : "viewers of this advert need a confirmed deposit on their note first";
 		}
-		if (response.transType === "PUBLISHADVERT") {
-			const paid = same.reduce((s, x) => s + this.#n(x.transValue), 0);
-			if (paid + this.#n(response.transValue) > value * this.#n(a.publishShare) + 1e-9) return "publisher payouts exceed the advert's publish share";
+		return "unknown viewer rule: " + rule;
+	}
+
+	// Everything a payout can be worth, worked out from blocks that existed before time t.
+	static async #advertPublisherOwed(root, publishPointID, publisherTag, t, exceptID) {
+		const a = root.agreement || {};
+		const value = this.#n(root.transValue);
+		const viewers = Math.max(1, parseInt(a.viewers) || 1);
+		const publishers = Math.max(1, parseInt(a.publishers) || 1);
+		const pubs = await this.#blockRows({ transType: "PUBLISHADVERT", "raw->>advertRoot": root.blockID }, "raw");
+		const referred = await this.#blockRows({ transType: "VIEWADVERT", referenceID: publishPointID });
+		if (!pubs || !referred) return { error: "can't check this advert's payouts right now" };
+		const earlier = pubs.map((r) => r && r.raw).filter((b) => b && b.blockID && b.blockID !== exceptID
+			&& !this.isRejectedBlock(b.blockID) && this.#n(b.transTime) < t);
+		const tags = new Set(earlier.map((b) => b.chainTag));
+		if (!tags.has(publisherTag) && tags.size >= publishers) return { error: "this advert already has its maximum number of publishers" };
+		const views = this.#liveBefore(referred, t).length;
+		const paid = earlier.filter((b) => b.referenceID === publishPointID).reduce((s, b) => s + this.#n(b.transValue), 0);
+		const perPublisher = value * this.#n(a.publishShare) / publishers;
+		const owed = Math.min(views * perPublisher / viewers, perPublisher) - paid;
+		return { owed, views, paid };
+	}
+
+	static async #checkAdvertPayout(sender, response) {
+		const type = response.transType;
+		const rootID = response.advertRoot;
+		if (!rootID) return type + " has no advertRoot";
+		const root = sender.transType === "ADVERT" ? sender : (await this.getTransBlock(1, { blockID: rootID }))[0];
+		if (!root || root.blockID !== rootID || root.transType !== "ADVERT" || this.isRejectedBlock(root.blockID)) return "advertRoot is not a valid advert";
+		const a = root.agreement || {};
+		const value = this.#n(root.transValue);
+		const viewers = Math.max(1, parseInt(a.viewers) || 1);
+		const t = this.#n(response.transTime);
+		const tol = (x) => 1e-9 + Math.abs(x) * 1e-12;
+		if (this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) return "advert shares exceed 100%";
+		if (!(t < this.#n(a.expiry))) return "the advert has expired";
+		if (!response.chainTag) return type + " has no chainTag";
+		if (response.chainTag === root.chainTag) return "an advertiser can't be paid by their own advert";
+		if (response.noteType !== root.noteType) return "advert payouts must go to a note of the advert's credit type";
+
+		if (type === "VIEWADVERT") {
+			const direct = sender.transType === "ADVERT";
+			if (!direct) {
+				if (sender.advertRoot !== rootID || sender.referenceID !== rootID) return "an advert can only be viewed directly or through a direct viewer's link";
+				if (sender.chainTag === response.chainTag) return "a publisher can't view through their own link";
+				if (this.#n(response.transValue) !== 0) return "a referred view isn't paid";
+			}
+			const mine = await this.#blockRows({ transType: "VIEWADVERT", "raw->>advertRoot": rootID, "raw->>chainTag": response.chainTag });
+			if (!mine) return "can't check this advert's views right now";
+			if (this.#liveBefore(mine, undefined, response.blockID).length) return "this note already viewed this advert";
+			const elig = await this.#viewerEligible(response, a);
+			if (elig) return elig;
+			if (direct) {
+				const share = value * this.#n(a.viewersShare) / viewers;
+				if (Math.abs(this.#n(response.transValue) - share) > tol(share)) return "view payout does not match the advert";
+				const d = await this.#blockRows({ transType: "VIEWADVERT", referenceID: rootID });
+				if (!d) return "can't check this advert's views right now";
+				if (this.#liveBefore(d, t, response.blockID).length >= viewers) return "the advert's viewer budget is used up";
+			}
+			return null;
+		}
+
+		if (type === "PUBLISHADVERT") {
+			if (sender.transType !== "VIEWADVERT" || sender.referenceID !== rootID || sender.advertRoot !== rootID) return "publishing is claimed from your own direct view of the advert";
+			if (sender.chainTag !== response.chainTag) return "only the viewer who published can claim for that link";
+			const r = await this.#advertPublisherOwed(root, sender.blockID, response.chainTag, t, response.blockID);
+			if (r.error) return r.error;
+			if (!(r.owed > 0)) return "nothing is owed to this publisher";
+			if (Math.abs(this.#n(response.transValue) - r.owed) > tol(r.owed)) return "publisher payout should be " + r.owed;
+			return null;
 		}
 		return null;
+	}
+
+	// An ADVERT past its expiry is no longer passed on by peers or witnesses. The owner still shares it
+	// as part of their own chain, so that chain stays verifiable.
+	static #advertExpired(block) {
+		return !!(block && block.transType === "ADVERT" && block.agreement
+			&& this.#n(block.agreement.expiry) > 0 && this.#n(this.currentTime()) >= this.#n(block.agreement.expiry));
 	}
 
 	static async #checkMarketPayout(response) {
@@ -28321,7 +28466,7 @@ static Base64 = {
 	// Push our verified copies back to the main server, each block's exchange-market server and peers.
 	// saveBlock merges witness lists, so this restores deleted blocks and repairs edited ones.
 	static async #witnessReshare(blocks) {
-		const list = (blocks || []).filter((b) => b && b.blockID && !this.isRejectedBlock(b.blockID));
+		const list = (blocks || []).filter((b) => b && b.blockID && !this.isRejectedBlock(b.blockID) && !this.#advertExpired(b));
 		for (const b of list) {
 			const clients = [this.createClient()];
 			const ex = b.exchangeNote;
@@ -28752,7 +28897,7 @@ static Base64 = {
 
 		this.#noVerify = false;
 		const ok = await this.storeBlock(block, this.#note);   // verifies, then saves locally and to Supabase
-		if (ok && hops < this.#P2P_MAX_HOPS) this.#p2pGossip([block], fromPeer, hops + 1);
+		if (ok && hops < this.#P2P_MAX_HOPS && !this.#advertExpired(block)) this.#p2pGossip([block], fromPeer, hops + 1);
 	}
 
 	// Pay out the buy side of an EXCHANGE as the buy market's public note.
@@ -29517,6 +29662,13 @@ static Base64 = {
 		if (a.viewersShare < 0 || a.publishShare < 0 || a.viewersShare + a.publishShare > 1) {
 			return this.#txFail("ADVERT:bad-shares", "Viewer and publisher shares must add up to 100% or less.");
 		}
+		a.duration = a.duration || "30 Days";
+		const period = parseInt(this.calculateTime(a.duration));
+		if (!(period > 0) || period > this.#ADVERT_MAX_DURATION) {
+			return this.#txFail("ADVERT:bad-duration", "Set how long the advert runs, for example \"30 Days\", up to a year.");
+		}
+		a.expiry = this.#n(this.currentTime()) + period;
+		a.viewerRule = a.viewerRule || "deposit";
 
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "ADVERT";
@@ -29529,17 +29681,29 @@ static Base64 = {
 
 	static async #txAdvertPayout(ctx, kind) {
 		const { note, details, response } = ctx;
-		const a = response.agreement || {};
-		if (!a.advertKey) return this.#txFail(kind + ":bad-advert");
-
+		const now = this.#n(this.currentTime());
+		const rootID = response.transType === "ADVERT" ? response.blockID : response.advertRoot;
+		const root = response.transType === "ADVERT" ? response : (rootID ? (await this.getTransBlock(1, { blockID: rootID }))[0] : null);
+		if (!root || root.blockID !== rootID || root.transType !== "ADVERT" || !root.agreement || !root.agreement.advertKey) {
+			return this.#txFail(kind + ":bad-advert", "That advert couldn't be found.");
+		}
+		const a = root.agreement;
+		if (!(now < this.#n(a.expiry))) return this.#txFail(kind + ":expired", "This advert has expired.");
+		if (note.noteType !== root.noteType) return this.#txFail(kind + ":wrong-credit", "This advert pays in " + root.noteType + ".");
+		const tag = await this.#chainTag(note.noteSecret);
+		if (tag === root.chainTag) return this.#txFail(kind + ":own-advert", "You can't be paid by your own advert.");
 		const viewers = Math.max(1, parseInt(a.viewers) || 1);
-		const value = this.#n(response.transValue);
-		const siblings = (await this.getTransBlock(500, { referenceID: response.blockID })).filter((x) => !this.isRejectedBlock(x.blockID));
-
+		const value = this.#n(root.transValue);
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = kind;
+		b.advertRoot = rootID;
 
 		if (kind === "VIEWADVERT") {
+			const direct = response.transType === "ADVERT";
+			if (!direct && (response.transType !== "VIEWADVERT" || response.referenceID !== rootID)) {
+				return this.#txFail("VIEWADVERT:bad-link", "Adverts can only be viewed directly or through a direct viewer's link.");
+			}
+			if (!direct && response.chainTag === tag) return this.#txFail("VIEWADVERT:own-link", "You can't view through your own link.");
 			const acct = ((await this.getAccountData()) || {})[note.noteAddress] || {};
 			const scope = String(a.scope || "WORLD").toUpperCase();
 			if (scope !== "WORLD" && !["country", "city", "zipCode", "state", "address"]
@@ -29550,28 +29714,34 @@ static Base64 = {
 				!acct.userInterest.some((i) => a.interest.includes(i))) {
 				return this.#txFail("VIEWADVERT:not-interested", "This advert doesn't match your interests.");
 			}
-			const views = siblings.filter((x) => x.transType === "VIEWADVERT");
-			if (views.length >= viewers) return this.#txFail("VIEWADVERT:budget-reached", "This advert's viewer budget is used up.");
-			b.viewerID = await this.#rawHash(note.noteAddress + "|" + response.blockID);
-			if (views.some((x) => x.viewerID === b.viewerID)) return this.#txFail("VIEWADVERT:already-viewed", "You've already been paid for this advert.");
-			b.transValue = value * this.#n(a.viewersShare) / viewers;
-			b.advertPublishers = details.publisherServer || location.origin;
+			const elig = await this.#viewerEligible({ chainTag: tag, transTime: now }, a);
+			if (elig) return this.#txFail("VIEWADVERT:not-eligible", elig);
+			const mine = await this.#blockRows({ transType: "VIEWADVERT", "raw->>advertRoot": rootID, "raw->>chainTag": tag });
+			if (!mine) return this.#txFail("VIEWADVERT:offline", "Can't check this advert's views right now.");
+			if (this.#liveBefore(mine).length) return this.#txFail("VIEWADVERT:already-viewed", "You've already viewed this advert.");
+			if (direct) {
+				const d = await this.#blockRows({ transType: "VIEWADVERT", referenceID: rootID });
+				if (!d) return this.#txFail("VIEWADVERT:offline", "Can't check this advert's views right now.");
+				if (this.#liveBefore(d).length >= viewers) return this.#txFail("VIEWADVERT:budget-reached", "This advert's viewer budget is used up.");
+				b.transValue = value * this.#n(a.viewersShare) / viewers;
+			} else {
+				b.transValue = 0;   // referred views earn the publisher, not the viewer
+			}
+			b.viewerID = tag;
+			b.advertPublishers = details.publisherServer || location.origin;   // information only; pay follows the link
 			if (this.alertDetails) await this.viewAdvert(a).catch(() => null);
 		} else {
-			const pubUrl = details.publisherServer || location.origin;
-			const views = siblings.filter((x) => x.transType === "VIEWADVERT" && x.advertPublishers === pubUrl).length;
-			const paid = siblings.filter((x) => x.transType === "PUBLISHADVERT" && x.advertPublishers === pubUrl)
-				.reduce((s, x) => s + this.#n(x.transValue), 0);
-			const allPaid = siblings.filter((x) => x.transType === "PUBLISHADVERT").reduce((s, x) => s + this.#n(x.transValue), 0);
-			let owed = views * (value * this.#n(a.publishShare) / viewers) - paid;
-			owed = Math.min(owed, value * this.#n(a.publishShare) - allPaid);
-			if (!(owed > 0)) return this.#txFail("PUBLISHADVERT:nothing-owed", "No new views to be paid for on this site.");
-			b.transValue = owed;
-			b.advertPublishers = pubUrl;
+			if (response.transType !== "VIEWADVERT" || response.referenceID !== rootID || response.chainTag !== tag) {
+				return this.#txFail("PUBLISHADVERT:not-yours", "You can only claim from your own direct view of this advert.");
+			}
+			const r = await this.#advertPublisherOwed(root, response.blockID, tag, now + 1);
+			if (r.error) return this.#txFail("PUBLISHADVERT:refused", r.error);
+			if (!(r.owed > 0)) return this.#txFail("PUBLISHADVERT:nothing-owed", "No new views to be paid for through your link.");
+			b.transValue = r.owed;
+			b.advertPublishers = details.publisherServer || location.origin;
 		}
-
 		await this.#txPairWith(b, response, a.advertKey);
-		b.agreement = { advertID: a.advertID, productID: a.productID || "" };
+		b.agreement = { advertID: a.advertID, productID: a.productID || "", expiry: a.expiry };
 		return { handled: true, block: b };
 	}
 	
@@ -34418,8 +34588,8 @@ static Base64 = {
 			E("EXECUTEBUDGET",    (c) => T(c, "EXECUTEBUDGET") && R(c, "SUGGESTBUDGET"),               (c) => this.#txHandleExecuteBudget(c)),
 
 			E("ADVERT",           (c) => T(c, "ADVERT") && isCRD(c) && !!(c.details.agreement && c.details.agreement.advertID), (c) => this.#txHandleAdvert(c)),
-			E("VIEWADVERT",       (c) => T(c, "VIEWADVERT") && R(c, "ADVERT"),                         (c) => this.#txAdvertPayout(c, "VIEWADVERT")),
-			E("PUBLISHADVERT",    (c) => T(c, "PUBLISHADVERT") && R(c, "ADVERT"),                      (c) => this.#txAdvertPayout(c, "PUBLISHADVERT")),
+			E("VIEWADVERT",       (c) => T(c, "VIEWADVERT") && R(c, "ADVERT", "VIEWADVERT"),                         (c) => this.#txAdvertPayout(c, "VIEWADVERT")),
+			E("PUBLISHADVERT",    (c) => T(c, "PUBLISHADVERT") && R(c, "VIEWADVERT"),                      (c) => this.#txAdvertPayout(c, "PUBLISHADVERT")),
 
 			E("SPLIT",            (c) => T(c, "SPLIT") && !!this.#splitNote,                           (c) => this.#txHandleSplit(c)),
 			E("MERGE",            (c) => T(c, "MERGE") && (R(c, "SPLIT") || !!(this.mergeNoted && this.mergeNoted.block)), (c) => this.#txHandleMerge(c)),
@@ -36349,6 +36519,11 @@ static Base64 = {
 			{ key: "walletHASH",     prop: "walletHASH",     index: "walletHASH",     field: "walletHASH" },
 			{ key: "nextBlockID",    prop: "nextBlockID",    index: "nextBlockID",    field: "nextBlockID" },
 			{ key: "splitOf",        prop: "splitOf",        index: "splitOf",        field: "splitOf" },
+			// loan chain (wallet-level loan tracking)
+			{ key: "loanWallet",     prop: "loanWallet",     index: "loanWallet",     field: "loanWallet" },
+			{ key: "loanPrev",       prop: "loanPrev",       index: "loanPrev",       field: "loanPrev" },
+			{ key: "loanSeq",        prop: "loanSeq",        index: "loanSeq",        field: "loanSeq",    range: true },
+			{ key: "advertRoot",     prop: "advertRoot",     index: "advertRoot",     field: "advertRoot" },
 		];
 
 		const OPERATORS = { ">": "greater", "=": "equal", ">=": "greater-equal", "<": "lesser", "<=": "lesser-equal" };
@@ -36496,6 +36671,13 @@ static Base64 = {
 			}
 
 			//nothing asked for: fall back to the current note's block
+			// Asked for a field this method can't search: return nothing rather than falling back to the
+			// current note's block, which callers would mistake for a match.
+			const unknown = Object.keys( config ).filter( k => ! isEmpty( config[k] ) && ! FIELDS.some( d => d.key == k ) );
+			if( ! criteria.length && unknown.length ){
+				console.warn( "getTransBlock: unsupported search field(s): " + unknown.join( ", " ) );
+				return [];
+			}
 			if( ! criteria.length && this.#note && this.#note.blockID ){
 				criteria.push( { def: FIELDS[0], values: [ this.#note.blockID ] } );
 			}
