@@ -64,7 +64,7 @@
 		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress",
 		// loan chain (loanSign is left out: it signs the blockID and is checked on its own)
 		"loanWallet", "loanPrev", "loanSeq", "walletLoan", "walletBorrowed", "walletRepaid", "walletLate", "principalPaid",
-		"advertRoot"];
+		"advertRoot", "refundID", "refundPayer", "refundTo", "refunds", "autoLoan"];
 
 	
 
@@ -245,6 +245,16 @@ CREATE TABLE IF NOT EXISTS public.budgets (
     "stockID"               TEXT UNIQUE,
     "investorsHub"          JSONB,
     agreement               JSONB,
+	    -- Loan chain
+    "loanWallet"              TEXT,
+    "loanSign"                TEXT,
+    "loanPrev"                TEXT,
+    "loanSeq"                 INTEGER,
+    "walletLoan"              NUMERIC DEFAULT 0,
+    "walletBorrowed"          NUMERIC DEFAULT 0,
+    "walletRepaid"            NUMERIC DEFAULT 0,
+    "walletLate"              INTEGER DEFAULT 0,
+    "principalPaid"           NUMERIC DEFAULT 0,
     
     created_at              TIMESTAMPTZ DEFAULT NOW()
 );
@@ -431,6 +441,37 @@ CREATE POLICY "adverts_all"     ON public.adverts     FOR ALL USING (true) WITH 
 CREATE POLICY "agreements_all"  ON public.agreements  FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "notes_all"       ON public.notes       FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "exchange_notes_all"       ON public.exchange_notes       FOR ALL USING (true) WITH CHECK (true);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_blocks_raw_refund_id ON public.blocks ((raw->>'refundID')) WHERE raw->>'refundID' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_blocks_raw_refund_payer ON public.blocks ((raw->>'refundPayer'));
+CREATE INDEX IF NOT EXISTS idx_blocks_raw_refund_to    ON public.blocks ((raw->>'refundTo'));
+CREATE INDEX IF NOT EXISTS idx_blocks_raw_advert_root ON public.blocks ((raw->>'advertRoot'));
+-- Loan-chain fields (wallet-level loan tracking)
+ALTER TABLE public.blocks
+    ADD COLUMN IF NOT EXISTS "loanWallet"      TEXT,
+    ADD COLUMN IF NOT EXISTS "loanSign"        TEXT,
+    ADD COLUMN IF NOT EXISTS "loanPrev"        TEXT,
+    ADD COLUMN IF NOT EXISTS "loanSeq"         INTEGER,
+    ADD COLUMN IF NOT EXISTS "walletLoan"      NUMERIC DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS "walletBorrowed"  NUMERIC DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS "walletRepaid"    NUMERIC DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS "walletLate"      INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS "principalPaid"   NUMERIC DEFAULT 0;
+
+-- Lookups used by #verifyLoanChain (find a wallet's tip, check for forks)
+CREATE INDEX IF NOT EXISTS idx_blocks_loan_wallet      ON public.blocks("loanWallet");
+CREATE INDEX IF NOT EXISTS idx_blocks_loan_prev        ON public.blocks("loanPrev");
+CREATE INDEX IF NOT EXISTS idx_blocks_loan_wallet_seq  ON public.blocks("loanWallet", "loanSeq" DESC);
+
+-- Lookups used by the witness checks (#chainBlocks reads chainTag from raw)
+CREATE INDEX IF NOT EXISTS idx_blocks_raw_chain_tag    ON public.blocks ((raw->>'chainTag'));
+
+-- Optional: let the database refuse loan forks as well as the verifier.
+-- A wallet can't have two links at the same position, or two links after the same previous link.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_blocks_loan_wallet_seq
+    ON public.blocks("loanWallet", "loanSeq")  WHERE "loanWallet" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_blocks_loan_wallet_prev
+    ON public.blocks("loanWallet", "loanPrev") WHERE "loanWallet" IS NOT NULL;
 	`;
 
 	/**
@@ -4887,6 +4928,7 @@ WITH CHECK (
 		realNonce		: '',//hashed of the current note ID.
 		recieverSign 	: '',//this is the signature on the agreement which is signed by the sender with the senders key to verify that the agreement has been met by the reciever. The sender will have to create an AGREEMENTSIGN transaction, referencing the blockID to the AGREEMENTREQUEST transaction sent by the reciever to obey this.
 		quoteID			: '',//this is the block ID to the reference block that has the quote to the agreement in a contract based agreement.
+		onCancelled		: '',//what a CANCEL (or an expiry refund) returns. Empty means agreement.value, or the transaction value if that is 0. Never more than the transaction value.
 		sendAddress		: '',//this is the address or group of addresses to send the agreement value to, this correspond to a sendTo agreement type. if it is a group, then values to be sent to each address should be specified. If the execution time for each address is different, then this should be specified, else the general execution time will be followed for all address. 
 		
 	};
@@ -5021,7 +5063,7 @@ WITH CHECK (
 	// ── Value model (A8): single source of truth ──
 	static #VALUE_EFFECT = {
 		SEND: -1, AGREESEND: -1, BUYPRODUCT: -1, PRODUCTSUB: -1, ADVERT: -1, SPLIT: -1, BUYSTOCK: -1, BUYBOND: -1,
-		INTERESTPAY: -1, PROFITSHARING: -1, GETCREDIT: -1, EXCHANGE: -1,
+		INTERESTPAY: -1, PROFITSHARING: -1, GETCREDIT: -1, EXCHANGE: -1, WITHDRAW: -1,
 		RECIEVE: 1, LOAN: 1, DEPOSIT: 1, INVESTRECIEVE: 1, STOCKRECIEVE: 1, BONDRECIEVE: 1, PROFITRECIEVE: 1,
 		VIEWADVERT: 1, PUBLISHADVERT: 1, MERGE: 1, SOLDSTOCK: 1, SOLDBOND: 1, CANCEL: 1,
 	};
@@ -5198,7 +5240,7 @@ WITH CHECK (
 		if (!parent || !parent.blockID) return 0;
 		const list = await this.getTransBlock(100, { referenceID: parent.blockID, transType: "AGREESEND" });
 		return (list || [])
-			.filter((b) => b && b.billed === false && !this.isRejectedBlock(b.blockID))
+			.filter((b) => b && b.billed === false && !b.refundID && !this.isRejectedBlock(b.blockID))
 			.reduce((s, b) => s + this.#n(b.transValue), 0);
 	}
 
@@ -5209,7 +5251,8 @@ WITH CHECK (
 
 		const { data: wds } = await client.from("blocks").select("raw")
 			.eq("transType", "WITHDRAW").eq("raw->>chainTag", tag).limit(500);
-		const ids = (wds || []).map((r) => r.raw && r.raw.blockID).filter(Boolean);
+		// Only old withdrawals (billed:false) are settled from deposits. New withdrawals are debited when made.
+		const ids = (wds || []).map((r) => r.raw).filter((w) => w && w.blockID && w.billed === false).map((w) => w.blockID);
 
 		let billed = [];
 		if (ids.length) {
@@ -6606,6 +6649,7 @@ WITH CHECK (
 		interest 	: [],//an array of interest that you are targetting with your advert
 		duration 	: "30 Days",//how long the advert runs. After that nobody is paid from it and the network stops passing it on; publish a new advert to renew.
 		viewerRule 	: "deposit",//who can view: "deposit" (a confirmed deposit on their note) or "any".
+		renews 		: "",//to republish, the blockID of your earlier ADVERT. Its unspent budget is added to this one.
 	};
 	static async createAdvert(value){
 		if( ! this.#note && this.s.currentNote )
@@ -12834,113 +12878,344 @@ static Base64 = {
 		return this.#verifyBlockChain( lastBlock, blockID, depth );
 	}
 	
-	static async #verifyDeposit(response){
-		
+	// ═══════════════════════════ CANCEL AND EXPIRED AGREEMENTS ═══════════════════════════
+	// Any block that debits its note can be cancelled by that note while its agreement is open: not
+	// expired (agreement.maxExecTime), no AGREEMENTREQUEST or AGREEMENTSIGN on it (linked by its blockRef,
+	// or a request that references it), and not received. A CANCEL returns what the agreement says
+	// (#cancelValue), not necessarily the whole transValue.
+	// Once the agreement expires with no request or sign, anyone holding the block (the sender, the
+	// receiver or a witness) can publish its refund: an AGREESEND, billed:false, with
+	// refundID = hash("refund|" + blockID), so only one refund per agreement is ever accepted.
+	// The note that received the funds (refundPayer) pays it on its next block (refunds), and if it can't,
+	// it's given a loan for the shortfall (autoLoan). The original sender (refundTo) collects it with RECIEVE.
+
+	static #cancelValue(target) {
+		const a = target && target.agreement && typeof target.agreement === "object" ? target.agreement : {};
+		const cap = this.#n(target && target.transValue);
+		let v;
+		if (a.onCancelled !== undefined && a.onCancelled !== null && a.onCancelled !== "" && Number.isFinite(Number(a.onCancelled))) v = Number(a.onCancelled);
+		else if (this.#n(a.value) > 0) v = this.#n(a.value);
+		else v = cap;
+		return Math.max(0, Math.min(v, cap));
+	}
+
+	static #agreementExpiry(target) {
+		const a = target && target.agreement;
+		return a && typeof a === "object" ? this.#n(a.maxExecTime) : 0;   // 0: the agreement doesn't expire
+	}
+
+	// Has an AGREEMENTREQUEST or AGREEMENTSIGN been made on this block before t? true/false, null if unknown.
+	static async #agreementActed(target, t = Infinity) {
+		const sets = [await this.#blockRows({ transType: "AGREEMENTREQUEST", referenceID: target.blockID })];
+		if (target.blockRef) {
+			sets.push(await this.#blockRows({ transType: "AGREEMENTREQUEST", blockRef: target.blockRef }));
+			sets.push(await this.#blockRows({ transType: "AGREEMENTSIGN", blockRef: target.blockRef }));
+		}
+		if (sets.some((x) => !x)) return null;
+		return sets.some((x) => this.#liveBefore(x, t).length > 0);
+	}
+
+	// The chain holding a debit's funds: the one receiver's chainTag, "" if nobody received it, or null when
+	// it can't be checked or several notes received it (those blocks aren't refunded automatically).
+	static async #fundsHolder(target, t = Infinity) {
+		const rows = await this.#blockRows({ referenceID: target.blockID }, "raw");
+		if (!rows) return null;
+		const recv = rows.map((r) => r && r.raw).filter((b) => b && !this.isRejectedBlock(b.blockID) && this.#n(b.transTime) < t
+			&& b.transType !== "CANCELLED" && this.#PAIRS[b.transType] && !b.refundID);
+		if (recv.length > 1) return null;
+		return recv.length ? (recv[0].chainTag || null) : "";
+	}
+
+	static async #refundIDFor(target) { return this.#rawHash("refund|" + target.blockID); }
+
+	// true if a deposit against this withdrawal was confirmed before t, null if unknown.
+	static async #withdrawConfirmed(wd, t = Infinity) {
+		const deps = await this.#blockRows({ transType: "DEPOSIT", referenceID: wd.blockID }, "raw");
+		if (!deps) return null;
+		for (const d of deps.map((r) => r && r.raw)) {
+			if (!d || this.#n(d.transTime) >= t) continue;
+			const st = await this.#depositStatus(d, t);
+			if (st === null) return null;
+			if (st === "confirmed") return true;
+		}
+		return false;
+	}
+
+	// Why this block can't be cancelled at time t, or null if it can.
+	static async #cancelBlocked(target, t, exceptID) {
+		if (!target || !target.blockID || this.isRejectedBlock(target.blockID)) return "nothing to cancel";
+		if (this.#valueEffect(target) >= 0 || !target.blockRef || !target.signRef) return "only a transaction that debited its note can be cancelled";
+		const exp = this.#agreementExpiry(target);
+		if (exp > 0 && t >= exp) return "the agreement has expired; it's refunded with an AGREESEND instead";
+		const acted = await this.#agreementActed(target, t);
+		if (acted === null) return "can't check the agreement right now";
+		if (acted) return "the agreement already has an AGREEMENTREQUEST or AGREEMENTSIGN, so it can't be cancelled";
+		const rel = await this.#blockRows({ referenceID: target.blockID }, "raw");
+		if (!rel) return "can't check that transaction right now";
+		// only what happened before t counts, so a later refund or receive can't undo an earlier valid CANCEL
+		const others = rel.map((r) => r && r.raw).filter((x) => x && x.blockID !== exceptID && !this.isRejectedBlock(x.blockID) && this.#n(x.transTime) < t);
+		if (others.some((x) => x.transType === "CANCEL")) return "it was already cancelled";
+		if (others.some((x) => x.refundID)) return "it was already refunded";
+		if (others.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) return "it was already received";
+		if (target.transType === "WITHDRAW") {
+			const c = await this.#withdrawConfirmed(target, t);
+			if (c === null) return "can't check the withdrawal's deposits right now";
+			if (c) return "a deposit against this withdrawal was already confirmed";
+		}
+		return null;
+	}
+
+	static async #checkRefund(response) {
+		const target = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
+		if (!target || target.blockID !== response.referenceID || this.isRejectedBlock(target.blockID)) return "the block being refunded wasn't found";
+		if (this.#valueEffect(target) >= 0) return "only a transaction that debited its note can be refunded";
+		const t = this.#n(response.transTime);
+		const exp = this.#agreementExpiry(target);
+		if (!(exp > 0) || t < exp) return "the agreement hasn't expired";
+		if (response.billed !== false) return "a refund is paid by the note holding the funds, so it must be billed:false";
+		if (response.refundID !== await this.#refundIDFor(target)) return "wrong refundID";
+		if (response.refundTo !== target.chainTag) return "refundTo must be the note that made the original payment";
+		if (response.noteType !== target.noteType) return "a refund must be published from a note of the same credit type";
+		const acted = await this.#agreementActed(target, t);
+		if (acted === null) return "can't check the agreement right now";
+		if (acted) return "the agreement had an AGREEMENTREQUEST or AGREEMENTSIGN, so it isn't refunded";
+		const cancelled = await this.#cancelOf(target.blockID);
+		if (cancelled === undefined) return "can't check the agreement right now";
+		if (cancelled) return "that transaction was cancelled";
+		if (target.transType === "WITHDRAW") {
+			const c = await this.#withdrawConfirmed(target, t);
+			if (c === null) return "can't check the withdrawal's deposits right now";
+			if (c) return "a deposit against this withdrawal was confirmed, so it isn't refunded";
+		}
+		const dup = await this.#blockRows({ "raw->>refundID": response.refundID });
+		if (!dup) return "can't check for an earlier refund right now";
+		if (this.#liveBefore(dup, undefined, response.blockID).length) return "that agreement was already refunded";
+		const holder = await this.#fundsHolder(target, t);
+		if (holder === null) return "this transaction can't be refunded automatically";
+		if ((response.refundPayer || "") !== holder) return "refundPayer should be " + (holder || "empty: nobody received it");
+		const due = this.#cancelValue(target);
+		if (Math.abs(this.#n(response.transValue) - due) > 1e-9) return "the refund should be " + due;
+		return null;
+	}
+
+	// Refunds a chain owes (as refundPayer) and which of its blocks paid them.
+	static async #refundsForChain(tag, beforeTime = Infinity) {
+		const client = this.createClient();
+		if (!client || !tag) return null;
+		const { data: owed, error: e1 } = await client.from("blocks").select("raw")
+			.eq("transType", "AGREESEND").eq("raw->>refundPayer", tag).limit(1000);
+		const { data: paid, error: e2 } = await client.from("blocks").select("raw")
+			.eq("raw->>chainTag", tag).not("raw->refunds", "is", null).limit(1000);
+		if (e1 || e2) return null;
+		const list = (owed || []).map((r) => r && r.raw).filter((b) => b && b.blockID && b.refundID
+			&& !this.isRejectedBlock(b.blockID) && this.#n(b.transTime) < beforeTime);
+		const paidBy = new Map();
+		(paid || []).forEach((r) => {
+			const b = r && r.raw;
+			if (b && b.blockID && !this.isRejectedBlock(b.blockID)) (b.refunds || []).forEach((id) => paidBy.set(id, b.blockID));
+		});
+		return { list, paidBy };
+	}
+	static async #pendingRefunds(note) {
+		if (!note.noteSecret) return [];
+		const r = await this.#refundsForChain(await this.#chainTag(note.noteSecret));
+		if (!r) return [];
+		return r.list.filter((b) => !r.paidBy.has(b.blockID)).map((b) => ({ id: b.blockID, value: this.#n(b.transValue) }));
+	}
+	static async #refundSum(response) {
+		const ids = Array.isArray(response.refunds) ? response.refunds : [];
+		if (!ids.length) return { sum: 0 };
+		if (new Set(ids).size !== ids.length) return { error: "a refund is listed twice" };
+		if (!response.chainTag) return { error: "refunds listed on a block without a chainTag" };
+		const r = await this.#refundsForChain(response.chainTag);
+		if (!r) return { error: "can't check refunds right now" };
+		let sum = 0;
+		for (const id of ids) {
+			const b = r.list.find((x) => x.blockID === id);
+			if (!b) return { error: "a listed refund isn't owed by this note" };
+			const by = r.paidBy.get(id);
+			if (by && by !== response.blockID) return { error: "refund " + id + " was already paid" };
+			sum += this.#n(b.transValue);
+		}
+		return { sum };
+	}
+	// Every refund this note owed before the block must be paid on it.
+	static async #verifyRefunds(response) {
+		if (!response.chainTag) return null;
+		const r = await this.#refundsForChain(response.chainTag, this.#n(response.transTime));
+		if (!r) return "can't check refunds right now";
+		const mine = new Set(response.refunds || []);
+		const open = r.list.filter((b) => !r.paidBy.has(b.blockID) && !mine.has(b.blockID));
+		return open.length ? "this note owes refunds it didn't pay: " + open.map((b) => b.blockID).join(", ") : null;
+	}
+
+	// Builds the refund AGREESEND for an expired agreement (details.refundOf = the debit's blockID).
+	static async #txHandleRefund(ctx) {
+		const { details } = ctx;
+		const target = (await this.getTransBlock(1, { blockID: details.refundOf }))[0];
+		if (!target || target.blockID !== details.refundOf) return this.#txFail("REFUND:no-target", "That transaction wasn't found.");
+		const key = target.agreement && target.agreement.agreeKey;
+		if (typeof key !== "string" || !key) return this.#txFail("REFUND:no-agreement", "That transaction has no agreement to refund.");
+		const now = this.#n(this.currentTime()) + 1;
+		const holder = await this.#fundsHolder(target, now);
+		if (holder === null) return this.#txFail("REFUND:not-automatic", "That transaction can't be refunded automatically.");
+		const b = this.#txClone(ctx.formerBlock);
+		b.transType = "AGREESEND";
+		b.billed = false;                  // the note that holds the funds pays it, not the note publishing it
+		b.referenceID = target.blockID;
+		b.referenceKey = (target.agreement && target.agreement.agreeID) || target.blockID;
+		b.refundID = await this.#refundIDFor(target);
+		b.refundTo = target.chainTag || "";
+		b.refundPayer = holder;
+		b.transValue = this.#cancelValue(target);
+		const why = await this.#checkRefund({ ...b, transTime: String(now) });
+		if (why) return this.#txFail("REFUND:refused", why);
+		const payload = { refundOf: target.blockID, agreeID: b.referenceKey, value: b.transValue };
+		await this.#txAttachRef(b, payload, null);
+		b.recipient = await this.#sealFor(key, payload);   // only the original sender holds this agreement's key
+		b.agreement = { agreeID: b.referenceKey, refundOf: target.blockID, value: b.transValue };
+		return { handled: true, block: b };
+	}
+
+	// Publishes the refund for an expired agreement: one of your own transactions, one you received, or
+	// one you witnessed. Only the first refund for an agreement is accepted by the network.
+	static async refundExpiredAgreement(blockID) {
+		if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
+		if (!this.#note) { this.errorMessage("A note is needed to publish a refund."); return false; }
+		const details = JSON.parse(JSON.stringify(this.defaultBlock));
+		details.transType = "AGREESEND";
+		details.refundOf = blockID;
+		return this.generateScriptbillTransactionBlock(details, this.#note);
+	}
+
+	// Receives the refunds owed to this note as the original sender.
+	static async collectRefunds(limit = 20) {
+		if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
+		if (!this.#note || !this.#note.noteSecret) return [];
+		const tag = await this.#chainTag(this.#note.noteSecret);
+		const rows = await this.#blockRows({ transType: "AGREESEND", "raw->>refundTo": tag }, "raw");
+		const out = [];
+		for (const r of (rows || []).map((x) => x && x.raw).filter((b) => b && b.refundID && !this.isRejectedBlock(b.blockID)).slice(0, limit)) {
+			const taken = await this.#blockRows({ transType: "RECIEVE", referenceID: r.blockID });
+			if (!taken || this.#liveBefore(taken).length) continue;
+			const details = JSON.parse(JSON.stringify(this.defaultBlock));
+			details.transType = "RECIEVE";
+			const blk = await this.generateScriptbillTransactionBlock(details, this.#note, r).catch(() => null);
+			if (blk) out.push(blk);
+		}
+		return out;
+	}
+
+	// Looks through this note's own blocks, the senders of blocks it received, and the blocks it
+	// witnessed, and publishes refunds for agreements that expired with no request or sign.
+	static #refundBusy = false;
+	static async #refundSweep(limit = 50) {
+		if (this.#refundBusy || !this.#note || !this.#note.noteSecret) return 0;
+		this.#refundBusy = true;
 		try {
-			if( ! response || ! response.blockID || ! this.#transSend.includes( response.transType ) ) return false;
-			
-			//the sender doesn't have any lingering agreements, the agreement must have been fulfilled during AGREEMENTREQUEST and AGREEMENTSIGN transactions
-			if( Object.keys( response.agreements ).length < 1 ) return true;
-			
-			
-			//add support to check sending of money if the deposit is not yet confirmed here.
-			let agrees = response.agreements;
-			let agrID, block, agr, blocks, request, sign, withdraw;
-			let noteValue 	= parseFloat( response.noteValue );
-					
-			for( agrID in agrees ){
-				block 	= await this.getTransBlock(1, {blockID:agrees[agrID]});
-				block 	= block.pop();
-				
-				//agreements made by another block not deposit
-				if( block.transType != "DEPOSIT" ) continue;
-				
-				agr 	= block.agreement;
-				
-				blocks 		= await this.getTransBlock(100, {blockRef: block.blockRef});
-				
-				if( blocks.length <= 1 ){
-					//this means the deposit is not yet fulfilled so we deduct the note value.
-					noteValue -= parseFloat(block.transValue);
-				}
-				else {
-					//now we check the blocks to see if there was an agreementrequest and agreementsign by both parties.
-					
-					withdraw = blocks.find((b) => b.transType === "WITHDRAW");
-					
-					if( ! withdraw ){
-						noteValue -= parseFloat(block.transValue);
-					}
-					
-					else {
-						request  = blocks.find((b) => b.transType === "AGREEMENTREQUEST" && b.referenceID == block.blockID);
-						
-						if( ! request ){
-							noteValue -= parseFloat(block.transValue);
-						} else {
-							
-							sign     = blocks.find((b) => b.transType === "AGREEMENTSIGN" && b.referenceID == request.blockID);
-							
-							//if no AGREEMENTREQUEST or AGREEMENTSIGN transaction the deposit is not yet confirmed. and at least 
-							if(  ! sign  ){
-								noteValue -= parseFloat(block.transValue);
-							}
-							
-							//also if no withdraw block we deduct the note value
-							
-							else if( withdraw.transValue >= block.transValue || withdraw.noteType !== block.noteType ){
-								//withdraw block is invalid becausee it doesn;t hhave the same transaction value or note type.
-								noteValue -= parseFloat(block.transValue );
-							}
-							
-							//since either block chains can do the request or sign, we verify the block chain first
-							else {
-								//verify the deposit chain first, normally the depositor would make the AGREEMENTREQUEST first.
-								verify = await this.#verifyBlockChain( request, block.blockID, 100);
-								
-								if( ! verify ){
-									//try the sign 
-									verify 		= await this.#verifyBlockChain( sign, block.blockID, 100 );		
-								}
-								
-								if( ! verify ){
-									//the depositor never made the agreementrequest or agreementsign.
-									noteValue 		-= parseFloat( block.transValue );
-								}
-								
-								else {
-									//let's verify the withdrawer's request.
-									verify 		= await this.#verifyBlockChain( sign, withdraw.blockID, 100 );
-									
-									if( ! verify ){
-										verify 		= await this.#verifyBlockChain( request, withdraw.blockID, 100 );
-									}
-									
-									if( ! verify ){
-										//the withdrawer never made the agreementrequest or agreementsign.
-										noteValue 		-= parseFloat( block.transValue );
-									}
-								}
-							}
-						}
-					}					
+			const own = await this.#p2pOwnBlocks(limit).catch(() => []);
+			const held = await this.#witnessAll(limit).catch(() => []);
+			const candidates = [...own, ...held];
+			for (const b of own) {
+				if (b && b.transType === "RECIEVE" && b.referenceID) {
+					const snd = (await this.getTransBlock(1, { blockID: b.referenceID }))[0];
+					if (snd && snd.blockID === b.referenceID) candidates.push(snd);
 				}
 			}
-			/* await this.createAlert( "noteValue: " + noteValue );
-			await this.createAlert( "transValue: " + this.response.transValue ); */
-			if( noteValue < response.transValue  ){
-				//await this.createAlert("Deposit Unverified");
-				return false;
+			const now = this.#n(this.currentTime());
+			const seen = new Set();
+			let n = 0;
+			for (const b of candidates) {
+				if (!b || !b.blockID || seen.has(b.blockID) || this.#valueEffect(b) >= 0) continue;
+				seen.add(b.blockID);
+				const exp = this.#agreementExpiry(b);
+				if (!(exp > 0) || now < exp || !b.agreement || !b.agreement.agreeKey) continue;
+				if (b.noteType !== this.#note.noteType) continue;
+				const done = await this.#blockRows({ "raw->>refundID": await this.#refundIDFor(b) });
+				if (!done || this.#liveBefore(done).length) continue;
+				if (await this.refundExpiredAgreement(b.blockID).catch(() => null)) n++;
 			}
-			
-			return true;
-		} catch(e){
-			console.error(e);
-			this.errorMessage(e.toString());
-			return false;
+			return n;
+		} finally {
+			this.#refundBusy = false;
 		}
 	}
-	
+
+	// ═══════════════════════════ DEPOSITS AND WITHDRAWALS ═══════════════════════════
+	// A DEPOSIT credits the depositor at once, but that credit can't be spent until the deposit is
+	// confirmed: an AGREEMENTREQUEST that references the DEPOSIT, and an AGREEMENTSIGN of that request,
+	// one made by the depositor and one by the withdrawer. A WITHDRAW debits the withdrawer at once and
+	// can be taken back with a CANCEL. A cancelled withdrawal, and every deposit against it, is void.
+
+	// true / false, or undefined when the server can't be reached.
+	static async #cancelOf(blockID, t = Infinity) {
+		const rows = await this.#blockRows({ transType: "CANCEL", referenceID: blockID });
+		if (!rows) return undefined;
+		return this.#liveBefore(rows, t).length > 0;
+	}
+
+	// "confirmed" | "pending" | "void", or null when it can't be checked right now.
+	static async #depositStatus(d, t = Infinity) {
+		if (!d || d.transType !== "DEPOSIT" || d.billed !== true || this.isRejectedBlock(d.blockID)) return "void";
+		if (!d.referenceID) return "confirmed";   // deposit-server path: confirmed by the exchange market when billed
+		const dc = await this.#cancelOf(d.blockID, t);
+		if (dc === undefined) return null;
+		if (dc) return "void";
+		const wd = (await this.getTransBlock(1, { blockID: d.referenceID }))[0];
+		if (!wd || wd.blockID !== d.referenceID || wd.transType !== "WITHDRAW" || this.isRejectedBlock(wd.blockID)) return "void";
+		const wc = await this.#cancelOf(wd.blockID, t);
+		if (wc === undefined) return null;
+		if (wc) return "void";
+		const agreeID = d.agreement && d.agreement.agreeID;
+		const parties = new Set([d.chainTag, wd.chainTag].filter(Boolean));
+		const reqs = await this.#blockRows({ transType: "AGREEMENTREQUEST", referenceID: d.blockID }, "raw");
+		if (!reqs) return null;
+		for (const r of reqs.map((x) => x && x.raw)) {
+			if (!r || this.isRejectedBlock(r.blockID) || this.#n(r.transTime) >= t) continue;
+			if (!parties.has(r.chainTag) || (agreeID && r.referenceKey !== agreeID)) continue;
+			const signs = await this.#blockRows({ transType: "AGREEMENTSIGN", referenceID: r.blockID }, "raw");
+			if (!signs) return null;
+			const signed = signs.map((x) => x && x.raw).some((g) => g && !this.isRejectedBlock(g.blockID)
+				&& this.#n(g.transTime) < t && parties.has(g.chainTag) && g.chainTag !== r.chainTag);
+			if (signed) return "confirmed";
+		}
+		return "pending";
+	}
+
+	// How much more a withdrawal can take, counting the billed deposits that still stand against it.
+	static async #withdrawCapacity(wd, exceptID) {
+		if (!wd || wd.transType !== "WITHDRAW" || this.isRejectedBlock(wd.blockID)) return { ok: false, remaining: 0, why: "That isn't a valid withdrawal." };
+		const c = await this.#cancelOf(wd.blockID);
+		if (c === undefined) return { ok: false, remaining: 0, why: "Can't check that withdrawal right now." };
+		if (c) return { ok: false, remaining: 0, why: "That withdrawal was cancelled." };
+		const used = (await this.getTransBlock(200, { referenceID: wd.blockID, transType: "DEPOSIT" }))
+			.filter((d) => d && d.blockID && d.blockID !== exceptID && d.billed === true && !this.isRejectedBlock(d.blockID))
+			.reduce((s, d) => s + this.#n(d.transValue), 0);
+		return { ok: true, remaining: this.#n(wd.transValue) - used };
+	}
+
+	// Spending check, for every block that takes value out of a note: deposits that aren't confirmed
+	// (pending or void) stay locked, so only the rest of the balance can be spent.
+	static async #verifyDeposit(response) {
+		if (!response || this.#valueEffect(response) >= 0 || !response.chainTag) return null;
+		const t = this.#n(response.transTime);
+		const rows = await this.#blockRows({ transType: "DEPOSIT", "raw->>chainTag": response.chainTag }, "raw");
+		if (!rows) return "can't check this note's deposits right now";
+		let locked = 0;
+		for (const d of rows.map((r) => r && r.raw)) {
+			if (!d || d.billed !== true || this.isRejectedBlock(d.blockID) || this.#n(d.transTime) >= t) continue;
+			const st = await this.#depositStatus(d, t);
+			if (st === null) return "can't check this note's deposits right now";
+			if (st !== "confirmed") locked += this.#n(d.transValue);
+		}
+		if (!locked) return null;
+		const spendable = this.#n(response.noteValue) + this.#n(response.creditDraw) - locked;
+		if (spendable + 1e-9 < this.#n(response.transValue)) {
+			return "only " + Math.max(0, spendable) + " of this note's credit can be spent; " + locked + " is waiting for deposit confirmation";
+		}
+		return null;
+	}
+
 	static async #verifyAgreementRecieve(response) {
 		// ── 1. Shape ──
 		if (!response ||
@@ -14131,6 +14406,13 @@ static Base64 = {
 		const settle = await this.#settlementSum(response);
 		if (settle === null) return "invalid deposit settlement list";
 		expected -= settle;
+		// refunds this note pays on this block, and the automatic loan that covers what it can't pay
+		const rf = await this.#refundSum(response);
+		if (rf.error) return rf.error;
+		expected -= rf.sum;
+		const shortfall = rf.sum > 0 ? Math.min(rf.sum, Math.max(0, -expected)) : 0;
+		if (Math.abs(this.#n(response.autoLoan) - shortfall) > 1e-6) return "autoLoan should be " + shortfall;
+		expected += shortfall;
 		return Math.abs(expected - got) <= 1e-6 ? null : `note value mismatch: expected ${expected}, got ${got}`;
 	}
 
@@ -14168,6 +14450,9 @@ static Base64 = {
 				return "billed deposit does not reference a withdrawal of the same credit";
 			}
 			if (this.isRejectedBlock(wd.blockID)) return "the referenced withdrawal was rejected";
+			const cancelled = await this.#cancelOf(wd.blockID, this.#n(response.transTime));
+			if (cancelled === undefined) return "can't check the referenced withdrawal right now";
+			if (cancelled) return "the referenced withdrawal was cancelled";
 			const used = (await this.getTransBlock(200, { referenceID: wd.blockID, transType: "DEPOSIT" }))
 				.filter((d) => d.blockID !== response.blockID && d.billed === true && !this.isRejectedBlock(d.blockID))
 				.reduce((s, d) => s + this.#n(d.transValue), 0);
@@ -14238,6 +14523,16 @@ static Base64 = {
 			if (this.#n(a.viewersShare) < 0 || this.#n(a.publishShare) < 0 || this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) {
 				return "advert shares must be between 0 and 100% in total";
 			}
+			if (a.renews) {
+				const old = (await this.getTransBlock(1, { blockID: a.renews }))[0];
+				const r = await this.#advertRemaining(old, response.chainTag, t, response.blockID);
+				if (r.error) return r.error;
+				if (old.agreement.advertID !== a.advertID) return "a renewed advert keeps the same advertID";
+				if (Math.abs(this.#n(a.carried) - r.remaining) > 1e-9 + r.remaining * 1e-12) return "carried budget should be " + r.remaining;
+			} else if (this.#n(a.carried) !== 0) {
+				return "only a renewal can carry budget over";
+			}
+			if (!(this.#advertBudget(response) > 0)) return "an advert needs a budget";
 		}
 
 		
@@ -14250,6 +14545,7 @@ static Base64 = {
 			if (!sender || !sender.blockID || !rule.from.includes(sender.transType)) return "no valid sending block for " + type;
 			// the receiving note must hold the same credit as the sender (N5)
 			if (type === "RECIEVE" && sender.noteType !== response.noteType) return "the receiving note's credit type doesn't match the sender's";
+			if (type === "RECIEVE" && sender.refundID && sender.refundTo !== response.chainTag) return "only the note that made the original payment can collect its refund";
 			if (this.isRejectedBlock(sender.blockID)) return "the sending block was rejected";
 			if (rule.senderOk && !rule.senderOk(sender)) return "that sending block can't be received this way";
 			if (!rule.noSign) {
@@ -14289,14 +14585,17 @@ static Base64 = {
 		// ── CANCEL ──
 		if (type === "CANCEL") {
 			const target = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
-			if (!target || !this.#REF_SENDERS.has(target.transType) || this.#valueEffect(target) >= 0) return "CANCEL target is not a cancellable send";
+			const err = await this.#cancelBlocked(target, this.#n(response.transTime), response.blockID);
+			if (err) return err;
 			if (target.chainTag && target.chainTag !== response.chainTag) return "only the sending note can cancel";
 			if (!(await this.Verify(response.refSign || response.signRef, target.blockRef, target.signRef))) return "CANCEL was not signed with the send's key";
-			const rel = (await this.getTransBlock(500, { referenceID: target.blockID }))
-				.filter((x) => x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
-			if (rel.some((x) => x.transType === "CANCEL")) return "this send was already cancelled";
-			if (rel.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) return "this send was already received";
-			if (Math.abs(this.#n(response.transValue) - this.#n(target.transValue)) > 1e-9) return "CANCEL value differs from the send";
+			const due = this.#cancelValue(target);
+			if (Math.abs(this.#n(response.transValue) - due) > 1e-9) return "CANCEL should return " + due + ", as the agreement says";
+		}
+		// expiry refunds: an AGREESEND with refundID, and the original sender collecting it
+		if (type === "AGREESEND" && response.refundID) {
+			const e = await this.#checkRefund(response);
+			if (e) return e;
 		}
 		return null;
 	}
@@ -14334,9 +14633,13 @@ static Base64 = {
 			if (!viewer.chainTag) return "viewer has no chainTag";
 			const rows = await this.#blockRows({ transType: "DEPOSIT", "raw->>chainTag": viewer.chainTag }, "raw");
 			if (!rows) return "can't check the viewer's deposits right now";
-			const ok = rows.map((r) => r && r.raw).some((d) => d && d.billed === true && !this.isRejectedBlock(d.blockID)
-				&& this.#n(d.transTime) < this.#n(viewer.transTime));
-			return ok ? null : "viewers of this advert need a confirmed deposit on their note first";
+			for (const d of rows.map((r) => r && r.raw)) {
+				if (!d || this.#n(d.transTime) >= this.#n(viewer.transTime)) continue;
+				const st = await this.#depositStatus(d, this.#n(viewer.transTime));
+				if (st === null) return "can't check the viewer's deposits right now";
+				if (st === "confirmed") return null;
+			}
+			return "viewers of this advert need a confirmed deposit on their note first";
 		}
 		return "unknown viewer rule: " + rule;
 	}
@@ -14344,7 +14647,7 @@ static Base64 = {
 	// Everything a payout can be worth, worked out from blocks that existed before time t.
 	static async #advertPublisherOwed(root, publishPointID, publisherTag, t, exceptID) {
 		const a = root.agreement || {};
-		const value = this.#n(root.transValue);
+		const value = this.#advertBudget(root);
 		const viewers = Math.max(1, parseInt(a.viewers) || 1);
 		const publishers = Math.max(1, parseInt(a.publishers) || 1);
 		const pubs = await this.#blockRows({ transType: "PUBLISHADVERT", "raw->>advertRoot": root.blockID }, "raw");
@@ -14368,12 +14671,15 @@ static Base64 = {
 		const root = sender.transType === "ADVERT" ? sender : (await this.getTransBlock(1, { blockID: rootID }))[0];
 		if (!root || root.blockID !== rootID || root.transType !== "ADVERT" || this.isRejectedBlock(root.blockID)) return "advertRoot is not a valid advert";
 		const a = root.agreement || {};
-		const value = this.#n(root.transValue);
+		const value = this.#advertBudget(root);
 		const viewers = Math.max(1, parseInt(a.viewers) || 1);
 		const t = this.#n(response.transTime);
 		const tol = (x) => 1e-9 + Math.abs(x) * 1e-12;
 		if (this.#n(a.viewersShare) + this.#n(a.publishShare) > 1 + 1e-9) return "advert shares exceed 100%";
 		if (!(t < this.#n(a.expiry))) return "the advert has expired";
+		const renewedAt = await this.#advertRenewal(rootID);
+		if (renewedAt === null) return "can't check this advert right now";
+		if (renewedAt !== undefined && renewedAt < t) return "this advert was renewed; its budget moved to the new advert";
 		if (!response.chainTag) return type + " has no chainTag";
 		if (response.chainTag === root.chainTag) return "an advertiser can't be paid by their own advert";
 		if (response.noteType !== root.noteType) return "advert payouts must go to a note of the advert's credit type";
@@ -14414,6 +14720,37 @@ static Base64 = {
 
 	// An ADVERT past its expiry is no longer passed on by peers or witnesses. The owner still shares it
 	// as part of their own chain, so that chain stays verifiable.
+	// An advert's budget: the value it was funded with now, plus the unspent budget it carried over from
+	// the advert it renews (agreement.renews / agreement.carried).
+	static #advertBudget(root) {
+		return this.#n(root && root.transValue) + this.#n(root && root.agreement && root.agreement.carried);
+	}
+
+	// When the advert was renewed: the renewing ADVERT's transTime, undefined if never, null if unknown.
+	static async #advertRenewal(rootID) {
+		const rows = await this.#blockRows({ transType: "ADVERT", "raw->agreement->>renews": rootID });
+		if (!rows) return null;
+		const live = this.#liveBefore(rows).sort((x, y) => this.#n(x.transTime) - this.#n(y.transTime));
+		return live.length ? this.#n(live[0].transTime) : undefined;
+	}
+
+	// What's left of an advert's budget before time t: budget minus direct view payouts and publisher
+	// payouts. Referred views cost nothing until a publisher claims them.
+	static async #advertRemaining(old, ownerTag, t, exceptID) {
+		if (!old || old.transType !== "ADVERT" || !old.agreement || this.isRejectedBlock(old.blockID)) return { error: "the advert being renewed wasn't found" };
+		if (!ownerTag || old.chainTag !== ownerTag) return { error: "only the advertiser can renew an advert" };
+		const renewals = await this.#blockRows({ transType: "ADVERT", "raw->agreement->>renews": old.blockID });
+		const views = await this.#blockRows({ transType: "VIEWADVERT", referenceID: old.blockID });
+		const pubs = await this.#blockRows({ transType: "PUBLISHADVERT", "raw->>advertRoot": old.blockID });
+		if (!renewals || !views || !pubs) return { error: "can't check the advert being renewed right now" };
+		if (this.#liveBefore(renewals, undefined, exceptID).length) return { error: "that advert was already renewed" };
+		const viewRate = this.#advertBudget(old) * this.#n(old.agreement.viewersShare) / Math.max(1, parseInt(old.agreement.viewers) || 1);
+		const viewSpent = this.#liveBefore(views, t).length * viewRate;
+		const pubSpent = this.#liveBefore(pubs.map((r) => r && r.raw).filter(Boolean), t)
+			.reduce((s, b) => s + this.#n(b.transValue), 0);
+		return { remaining: Math.max(0, this.#advertBudget(old) - viewSpent - pubSpent) };
+	}
+
 	static #advertExpired(block) {
 		return !!(block && block.transType === "ADVERT" && block.agreement
 			&& this.#n(block.agreement.expiry) > 0 && this.#n(this.currentTime()) >= this.#n(block.agreement.expiry));
@@ -14461,13 +14798,14 @@ static Base64 = {
 	// How a block changes the loan owed (wallet chain and note). INTERESTPAY counts only the
 	// principal part, which its handler must write as principalPaid.
 	static #loanDelta(block) {
+		let d = 0;
 		switch (block.transType) {
-			case "LOAN":        return this.#n(block.transValue);
+			case "LOAN":        d = this.#n(block.transValue); break;
 			case "BUYPRODUCT":
-			case "PRODUCTSUB":  return this.#n(block.creditDraw);
-			case "INTERESTPAY": return -this.#n(block.principalPaid);
-			default:            return 0;
+			case "PRODUCTSUB":  d = this.#n(block.creditDraw); break;
+			case "INTERESTPAY": d = -this.#n(block.principalPaid); break;
 		}
+		return d + this.#n(block.autoLoan);   // loans given automatically to pay refunds
 	}
 
 	// Wallet rank from loan history only, so every verifier gets the same answer. Starting rule,
@@ -14895,7 +15233,8 @@ static Base64 = {
 			}
 			
 			//verifying deposits
-			const depErr = await this.#verifyDepositClaim(response) || await this.#verifySettlement(response);
+			const depErr = await this.#verifyDepositClaim(response) || await this.#verifySettlement(response)
+				|| await this.#verifyDeposit(response) || await this.#verifyRefunds(response);
 			if (depErr) { this.#rejectResponse(depErr, response); return false; }
 			
 			
@@ -15502,25 +15841,12 @@ static Base64 = {
 					
 					if( ! this.realB || ! this.realB.blockRef || this.realB.isExchangeMarketMining || typeof this.realB.agreement != "object" ) continue;
 					
-					rems 			= parseFloat( this.realB.transValue );
-					realB 			= await this.getTransBlock(100, {blockRef: this.realB.blockRef });
-					//await this.createAlert("Getting Trans");
-							
-					//this shows that the block must not have a deposit transaction already set
-					//before creating another one. The block ref for a WITHDRAW transaction will
-					//only return more than one block unless there is a DEPOSIT transaction that
-					//has referenced it.
-					if( realB[0] && realB[0].blockID ) {
-						for( y = 0; y < realB.length; y++ ){
-							if( realB[y].transType == "DEPOSIT" ){
-								rems -= parseFloat( realB[y].transValue );
-							}
-							if( rems <= 0 || rems < amount ) break;
-						}
+					// Skip cancelled withdrawals and count only the deposits that still stand against them.
+					const cap = await this.#withdrawCapacity(this.realB);
+					if (!cap.ok) continue;
+					rems = cap.remaining;
+					if( rems <= 0 || rems < amount ) continue;
 
-						if( rems <= 0 || rems < amount ) continue;
-					}
-							
 					if( rems >= amount ){
 						//the withdraw Account is stored on this handler to help programmers project the 
 						//account details to their exchangers.
@@ -15557,22 +15883,15 @@ static Base64 = {
 					this.withdrawAccount = this.withdrawBlock.withdrawAccount;
 					this.realB 				= JSON.parse( JSON.stringify( this.withdrawBlock ) );
 					this.blockRef 			= this.realB.blockRef;
-					let exBlocks 				= await this.getTransBlock(10, {
-						blockRef : this.realB.blockRef
-					}); 
-					let rems = parseFloat( this.realB.transValue );
-					
-					if( exBlocks.length > 1 ){
-						for( let y = 0; y < exBlocks.length; y++ ){
-							if( exBlocks[y].transType == "DEPOSIT" ){
-								rems -= parseFloat( exBlocks[y].transValue );
-							}
-						}
-						
-						if( rems < amount ){						
-							this.errorMessage( "Withdrawal Amount too Low for requested amount, Find another Deposit Block or reduce your request by: " + ( amount - rems ));
-							return false;
-						}
+					// Count only deposits that still stand; a cancelled withdrawal takes no more deposits.
+					const cap = await this.#withdrawCapacity(this.realB);
+					if (!cap.ok) {
+						this.errorMessage(cap.why);
+						return false;
+					}
+					if (cap.remaining < amount) {
+						this.errorMessage( "Withdrawal Amount too Low for requested amount, Find another Deposit Block or reduce your request by: " + ( amount - cap.remaining ));
+						return false;
 					}
 				}
 			}
@@ -20803,8 +21122,9 @@ static Base64 = {
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "WITHDRAW";
 		b.transValue = amount;
-		b.billed = false;
+		b.billed = true;                       // the withdrawer is debited now; a CANCEL gives it back
 		b.withdrawAccount = this.#txClone(details.withdrawAccount);
+		await this.#txAttachRef(b, null, note); // blockRef + key in sentRefs, so the withdrawer can CANCEL
 
 		const agreement = this.#storeAgreementKey(note, await this.createAgreement("", b, true));
 		agreement.value = amount;
@@ -28216,27 +28536,22 @@ static Base64 = {
 	static async #txHandleCancel(ctx) {
 		const { note, details } = ctx;
 		const targets = await this.getTransBlock(20, { blockRef: details.blockRef });
-		const target = (targets || []).find((x) => x && x.blockRef === details.blockRef &&
-			this.#REF_SENDERS.has(x.transType) && this.#valueEffect(x) < 0);
-		if (!target) return this.#txFail("CANCEL:no-target", "No cancellable send was found for that reference.");
+		const target = (targets || []).find((x) => x && x.blockRef === details.blockRef && this.#valueEffect(x) < 0 && x.signRef);
+		if (!target) return this.#txFail("CANCEL:no-target", "No cancellable transaction was found for that reference.");
 
 		const privRef = details.cancelKey || this.cancelKey || (note.sentRefs || {})[target.blockRef];
 		if (!privRef || (await this.#publicKeyOf(privRef)) !== target.blockRef) {
-			return this.#txFail("CANCEL:no-key", "This note does not hold the key for that send.");
+			return this.#txFail("CANCEL:no-key", "This note does not hold the key for that transaction.");
 		}
 		if (target.chainTag && target.chainTag !== await this.#chainTag(note.noteSecret)) {
-			return this.#txFail("CANCEL:not-yours", "Only the note that sent a transfer can cancel it.");
+			return this.#txFail("CANCEL:not-yours", "Only the note that made a transaction can cancel it.");
 		}
-
-		const rel = (await this.getTransBlock(500, { referenceID: target.blockID })).filter((x) => !this.isRejectedBlock(x.blockID));
-		if (rel.some((x) => x.transType === "CANCEL")) return this.#txFail("CANCEL:already", "That send is already cancelled.");
-		if (rel.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) {
-			return this.#txFail("CANCEL:received", "That send was already received.");
-		}
+		const why = await this.#cancelBlocked(target, this.#n(this.currentTime()) + 1);
+		if (why) return this.#txFail("CANCEL:refused", why);
 
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "CANCEL";
-		b.transValue = this.#n(target.transValue);
+		b.transValue = this.#cancelValue(target);   // what the agreement says to return
 		b.referenceKey = target.transType;
 		await this.#txPairWith(b, target, privRef);
 		if (note.sentRefs) delete note.sentRefs[target.blockRef];
@@ -28586,7 +28901,10 @@ static Base64 = {
 		}
 		// Blocks this note witnessed are its to keep and re-share, not just its own blocks.
 		const witnessed = await this.#witnessReshare(await this.#witnessAll(limit));
-		return { uploaded, failed, peers: sent, witnessed };
+		// Expired agreements: publish their refunds, and collect the ones owed to this note.
+		const refunded = await this.#refundSweep().catch(() => 0);
+		const collected = (await this.collectRefunds().catch(() => [])).length;
+		return { uploaded, failed, peers: sent, witnessed, refunded, collected };
 	}
 
 	static async startPeerNetwork({ intervalMs = 20000 } = {}) {
@@ -29652,9 +29970,20 @@ static Base64 = {
 		const { note, details } = ctx;
 		const a = this.#txClone(details.agreement);
 		const amount = this.#n(details.transValue);
-		if (!a || !a.advertID || !(amount > 0) || amount > this.#n(note.noteValue)) {
+		// Republishing: agreement.renews names the advert to renew. Its unspent budget is carried into this
+		// one (agreement.carried), it keeps the same advertID, and the old advert stops paying.
+		let carried = 0;
+		if (a && a.renews) {
+			const old = (await this.getTransBlock(1, { blockID: a.renews }))[0];
+			const r = await this.#advertRemaining(old, await this.#chainTag(note.noteSecret), this.#n(this.currentTime()) + 1);
+			if (r.error) return this.#txFail("ADVERT:renew-failed", r.error);
+			carried = r.remaining;
+			a.advertID = old.agreement.advertID;
+		}
+		if (!a || !a.advertID || amount < 0 || !(amount + carried > 0) || amount > this.#n(note.noteValue)) {
 			return this.#txFail("ADVERT:bad-request", "An advert needs an advertID and enough credit to fund it.");
 		}
+		a.carried = carried;
 		a.viewers      = Math.max(1, parseInt(a.viewers) || 1);
 		a.publishers   = Math.max(1, parseInt(a.publishers) || 1);
 		a.viewersShare = this.#n(a.viewersShare);
@@ -29689,11 +30018,14 @@ static Base64 = {
 		}
 		const a = root.agreement;
 		if (!(now < this.#n(a.expiry))) return this.#txFail(kind + ":expired", "This advert has expired.");
+		const renewedAt = await this.#advertRenewal(rootID);
+		if (renewedAt === null) return this.#txFail(kind + ":offline", "Can't check this advert right now.");
+		if (renewedAt !== undefined) return this.#txFail(kind + ":renewed", "This advert was renewed. Use the new advert.");
 		if (note.noteType !== root.noteType) return this.#txFail(kind + ":wrong-credit", "This advert pays in " + root.noteType + ".");
 		const tag = await this.#chainTag(note.noteSecret);
 		if (tag === root.chainTag) return this.#txFail(kind + ":own-advert", "You can't be paid by your own advert.");
 		const viewers = Math.max(1, parseInt(a.viewers) || 1);
-		const value = this.#n(root.transValue);
+		const value = this.#advertBudget(root);
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = kind;
 		b.advertRoot = rootID;
@@ -30669,12 +31001,23 @@ static Base64 = {
 		const viaSplit = !!(parent && parent.splitID && parent.splitID === note.blockID && parent.blockID !== note.blockID);
 
 		// ── deductions owed before this block ──
-		let settles = [];
+		let settles = [], refunds = [], autoLoan = 0;
 		if (parent && !viaSplit) {
 			note.noteValue = this.#n(note.noteValue) - await this.#autoDeductions(parent);
 			const pending = await this.#pendingSettlements(note).catch(() => []);
 			settles = pending.map((p) => p.id);
 			note.noteValue -= pending.reduce((s, p) => s + p.value, 0);
+			// refunds of expired agreements that this note received the funds for
+			const owed = await this.#pendingRefunds(note).catch(() => []);
+			refunds = owed.map((p) => p.id);
+			const refundTotal = owed.reduce((s, p) => s + p.value, 0);
+			note.noteValue -= refundTotal;
+			if (refundTotal > 0 && note.noteValue < 0) {
+				autoLoan = Math.min(refundTotal, -note.noteValue);
+				note.noteValue += autoLoan;
+				note.loanValue = this.#n(note.loanValue) + autoLoan;
+				console.warn("[refunds] this note owed " + refundTotal + " in refunds; " + autoLoan + " was covered by an automatic loan");
+			}
 		}
 
 		if (parent && !this.#isExchangeMarketMining && parent.interestRate) {
@@ -30687,7 +31030,7 @@ static Base64 = {
 		const motherKeys = null;//await this.#generateMotherKeys().catch(() => ({}));
 
 		return {
-			note, details, response, currentNote, motherKeys, viaSplit, settles,
+			note, details, response, currentNote, motherKeys, viaSplit, settles, refunds, autoLoan,
 			parentBlock    : parent,                      // real parent (chain maths)
 			formerBlock    : this.#txBaseBlock(parent),   // clean base for handlers
 			startNoteValue : this.#n(note.noteValue),
@@ -33522,6 +33865,8 @@ static Base64 = {
 		nb.hashScheme = 2;
 		nb.transTime  = this.currentTime();
 		if (ctx.settles && ctx.settles.length) nb.settles = ctx.settles.slice();
+		if (ctx.refunds && ctx.refunds.length) nb.refunds = ctx.refunds.slice();
+		if (ctx.autoLoan > 0) { nb.autoLoan = ctx.autoLoan; nb.loanValue = this.#n(nb.loanValue) + ctx.autoLoan; }
 		if (!nb.noteServer) nb.noteServer = note.noteServer || this.#default_scriptbill_server;
 		if (note.supabaseUrl && note.supabaseKey) nb.noteServer = `${note.supabaseUrl} - ${note.supabaseKey}`;
 		if (details.note) nb.transNote = String(details.note);
@@ -33566,6 +33911,10 @@ static Base64 = {
 		nb.nextBlockID = await this.#saltedHash(await this.#calculateNextBlockID(note, nb.blockID), salt, formular);
 		note.blockID   = nb.blockID;
 		nb.chainTag    = await this.#chainTag(secret);
+		if (this.#valueEffect(nb) < 0 && !this.#isExchangeMarketMining) {
+			const lockErr = await this.#verifyDeposit({ ...nb, transTime: nb.transTime || String(this.currentTime()) });
+			if (lockErr) { this.errorMessage(lockErr); return null; }
+		}
 
 		const walletKey = "wallet|" + note.walletID;
 		const wTip = await this.#advanceTip("walletHASH", note,
@@ -34465,11 +34814,9 @@ static Base64 = {
 		agreement.ExecTime = parseInt(this.currentTime()) + parseInt(this.calculateTime("3 Days"));
 
 		if (withdraw && withdraw.transType === "WITHDRAW" && withdraw.noteType === note.noteType) {
-			const used = (await this.getTransBlock(200, { referenceID: withdraw.blockID, transType: "DEPOSIT" }))
-				.filter((d) => d.billed === true && !this.isRejectedBlock(d.blockID))
-				.reduce((s, d) => s + this.#n(d.transValue), 0);
-
-			if (used + amount <= this.#n(withdraw.transValue) + 1e-9) {
+			const cap = await this.#withdrawCapacity(withdraw);
+			if (!cap.ok) return this.#txFail("DEPOSIT:withdraw-unavailable", cap.why);
+			if (amount <= cap.remaining + 1e-9) {
 				b.billed = true;
 				b.referenceID = withdraw.blockID;
 				agreement.withdrawAccount = withdraw.withdrawAccount;
@@ -34547,6 +34894,7 @@ static Base64 = {
 			E("LOAN",             (c) => T(c, "LOAN") && isCRD(c),                                      (c) => this.#txHandleUpdateLoan(c)),
 			E("INTERESTPAY",      (c) => T(c, "INTERESTPAY") && !!(c.details.agreement && c.details.agreement.agreeID), (c) => this.#txHandleInterestPay(c)),
 
+			E("AGREESEND",        (c) => T(c, "AGREESEND") && !!c.details.refundOf,                     (c) => this.#txHandleRefund(c)),
 			E("AGREESEND",        (c) => T(c, "AGREESEND") && !!(c.details.agreement && c.details.agreement.agreeID),   (c) => this.#txHandleAgreeSend(c)),
 			E("AGREEMENTREQUEST", (c) => T(c, "AGREEMENTREQUEST") && !!(c.details.agreement && c.details.agreement.agreeKey), (c) => this.#txHandleAgreementRequest(c)),
 			E("AGREEMENTSIGN",    (c) => T(c, "AGREEMENTSIGN") && R(c, "AGREEMENTREQUEST"),            (c) => this.#txHandleAgreementSign(c)),
