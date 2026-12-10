@@ -1,4 +1,4 @@
-		//=============================Scriptbill Class Main====================================
+//=============================Scriptbill Class Main====================================
 	class Scriptbill {
 		
 	// ── Transaction splitter (incremental) ────────────────────────────────────
@@ -15,6 +15,53 @@
 		"BUSINESS", "VOTE", "UNVOTE", "ADVERT", "VIEWADVERT", "PUBLISHADVERT",
 		"SPLIT", "MERGE", "EXCHANGE", "CREDIT", "GETCREDIT",
 	]);
+
+	static #LOAN_TYPES = new Set(["LOAN", "INTERESTPAY", "BUYPRODUCT", "PRODUCTSUB"]);
+
+	// ── Clean starting block for handlers (A5, A7) ──
+	static #CARRY_FIELDS = ["agreements", "budgetRefs", "recievedIDs", "exchangeNote", "noteServer", "interestRate",
+		"interestType", "rankPref", "budgetID", "loanValue", "creditType", "noteType", "rankCode", "GAS"];
+
+		// ── Blocks that hand a reference key to a receiver (A11) ──
+	static #REF_SENDERS = new Set([
+		"SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "ADVERT", "SPLIT", "BUYSTOCK", "BUYBOND", "INTERESTPAY",
+		"PROFITSHARING", "GETCREDIT", "EXCHANGE", "STOCKPAY", "BONDPAY", "INVEST", "INVESTRECIEVE", "SOLDSTOCK",
+		"SOLDBOND", "QUOTESTOCK", "QUOTEBOND", "CREDIT", "ADDITEM", "UPDATEITEM", "AGREEMENTREQUEST", "SUGGESTBUDGET",
+	]);
+	static #RECIEVE_SOURCES = ["SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "GETCREDIT", "EXCHANGE", "INTERESTPAY"];
+	static #PAIRS = {
+		RECIEVE:       { from: this.#RECIEVE_SOURCES, cap: () => 1, senderOk: (s) => s.transType !== "EXCHANGE" || s.exchangeSide === "buy" },
+		CANCELLED:     { from: this.#RECIEVE_SOURCES, cap: () => 1 },
+		INVESTRECIEVE: { from: ["INVEST"], cap: () => 1 },
+		PROFITRECIEVE: { from: ["PROFITSHARING"], cap: () => 1 },
+		STOCKRECIEVE:  { from: ["STOCKPAY", "QUOTESTOCK"], cap: () => 1 },
+		BONDRECIEVE:   { from: ["BONDPAY", "QUOTEBOND"], cap: () => 1 },
+		VIEWADVERT:    { from: ["ADVERT"], cap: (s) => Math.max(1, parseInt(s.agreement && s.agreement.viewers) || 1) },
+		PUBLISHADVERT: { from: ["ADVERT"], cap: () => Infinity },
+		MERGE:         { from: ["SPLIT"], cap: () => 1 },
+		GETCREDIT:     { from: ["CREDIT"], cap: (s) => parseInt(s.agreement && s.agreement.units) || Infinity },
+		SOLDSTOCK:     { from: ["BUYSTOCK"], cap: () => 1 },
+		SOLDBOND:      { from: ["BUYBOND"], cap: () => 1 },
+		QUOTESTOCK:    { from: ["SOLDSTOCK", "INVESTRECIEVE"], cap: () => 1 },
+		QUOTEBOND:     { from: ["SOLDBOND"], cap: () => 1 },
+		EXCHANGE:      { from: ["EXCHANGE"], cap: () => 1, when: (b) => b.exchangeSide === "buy", senderOk: (s) => s.exchangeSide === "sell" },
+		AGREEMENTSIGN: { from: ["AGREEMENTREQUEST"], cap: () => 1 },
+		BUSINESS:      { from: ["ADDITEM", "UPDATEITEM"], cap: () => 1, noSign: true },
+		VOTE:          { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
+		UNVOTE:        { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
+		UPDATEBUDGET:  { from: ["SUGGESTBUDGET"], cap: () => 1, when: (b) => !!b.referenceID },
+	};
+
+	// ── What gets hashed (and therefore signed) ──
+	static #HASH_EXCLUDED = ["exchangeNote", "productNote", "buyExchangeNote", "data", "exBlockID", "exFormerBlockID",
+		"exNextBlockID", "productBlockID", "productFormerBlockID", "productNextBlockID", "transHash", "blockHash",
+		"blockSign", "witnesses", "noteSign", "raw"];
+	static #HASH_EXTRA = ["refSign", "chainTag", "settles", "billed", "exchangeSide", "buyCredit", "buyAmount", "payTo",
+		"creditDraw", "splitOf", "childBlockKey", "nextRecipient", "hashScheme", "version", "transSalt", "transFormular",
+		"lastSalt", "lastFormular", "budgetKey", "budgetSign", "productSign", "businessKey", "businessSign",
+		"shareholderKey", "saleKey", "profitKey", "advertPublishers", "viewerID", "voteID", "weight", "investBasis",
+		"withdrawAccount", "loanValue", "lastBlockHash", "lastNoteHash", "defaultKey", "recievedIDs", "nextWalletHASH",
+		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress"];
 
 	
 
@@ -4580,7 +4627,7 @@ WITH CHECK (
 				"BJHVKDKNVKDXHCIJ" 	: {"min" : 10, "max" : 100, "fellowship":"CMBF Member", "military":"CMBF Recruit Two","business":"CMBF Apprentice Two", "businessManager":"CMBF Executive Trainee", "political":"CMBF Council Member Two", "investment":"CMBF Asset Taker", "credit_level": 1000, "code": "BJHVKDKNVKDXHCIJ", "slot": 0.9, "level": 2},			
 				"SJUSGRFIDUGVDISCSI"	: { "min": 100, "max": 1000, "fellowship":"CMBF Trainee Worker", "military":"CMBF Private", "business":"CMBF Establisher", "businessManager":"CMBF Officer", "political":"CMBF Councilor", "investment":"CMBF Asset Bringer","credit_level": 10000, "code": "SJUSGRFIDUGVDISCSI" , "slot": 0.8/*Telling the rate of persons that can particpate against the total population in the world*/, "level": 3},
 				"HFOSBTIUSHGLDJNXK"	: { "min": 1000, "max": 5000, "fellowship":"CMBF Worker", "military":"CMBF Private Two", "business":"CMBF Proprietor", "businessManager":"CMBF Assistant Business Officer", "political":"CMBF Senior Councilor", "investment":"CMBF Asset Owner", "credit_level": 50000, "code": "HFOSBTIUSHGLDJNXK", "slot": 0.7, "level": 4},
-				"LDUIDLNFBPVUADBJKNA"	: { "min":5000, "max": 10000, "fellowship":"CMBF Senior Worker", "military":"CMBF Private Second Class", "business":"CMBF Senior Proprietor", "businessManager":"CMBF Assistant Senior Business Officer", "political":"CMBF Local Councilor", "investment":"CMBF Asset Raiser", "credit_level": 100000, "code": "DUIDLNFBPVUADBJKNA", "slot": 0.6, "level": 5 },
+				"LDUIDLNFBPVUADBJKNA"	: { "min":5000, "max": 10000, "fellowship":"CMBF Senior Worker", "military":"CMBF Private Second Class", "business":"CMBF Senior Proprietor", "businessManager":"CMBF Assistant Senior Business Officer", "political":"CMBF Local Councilor", "investment":"CMBF Asset Raiser", "credit_level": 100000, "code": "LDUIDLNFBPVUADBJKNA", "slot": 0.6, "level": 5 },
 				"OVUBSAFBVDSILFNSOH" : { "min":10000, "max":20000, "fellowship":"CMBF Assistant Deacon", "military":"CMBF Private First Class", "business":"CMBF Executive Proprietor", "businessManager":"CMBF Business Officer", "political":"CMBF Area Councilor", "investment":"CMBF Asset Multiplier", "credit_level": 200000, "code": "OVUBSAFBVDSILFNSOH", "slot": 0.5, "level": 6 },
 				"DIBVOSIBASVOVS"	: { "min":20000, "max": 50000, "fellowship":"CMBF Deacon", "military":"CMBF Lance Corporal", "business":"CMBF Senior Proprietor", "businessManager":"CMBF Deputy Business Officer",  "political":"CMBF Inspecting Councilor", "investment":"CMBF Asset Grader", "credit_level": 500000, "code": "DIBVOSIBASVOVS", "slot": 0.45, "level": 7},
 				"DFOBVODBVJODZBN"	: {"min":50000, "max":100000, "fellowship":"CMBF Senior Deacon", "military":"CMBF Corporal", "business":"CMBF Senior Executive Proprietor", "businessManager":"CMBF Senior Deputy Business Officer", "political":"CMBF Deputy Local Chairman", "investment":"CMBF Asset Manager Gold", "credit_level": 1000000, "code":"DFOBVODBVJODZBN", "slot": 0.4, "level": 8},
@@ -4594,10 +4641,10 @@ WITH CHECK (
 				"OADBVIUDBFVUBSDUFBDA"	: {"min":25000000, "max":50000000, "fellowship":"CMBF Assistant Bishop", "military":"CMBF Chief Warrant Officer 1", "business":"CMBF Business Star Partner", "businessManager":"CMBF Local Business Manager", "political":"CMBF Star Honourable", "investment":"CMBF High Asset Manager Star", "credit_level":500000000, "code":"OADBVIUDBFVUBSDUFBDA", "slot": 0.025, "level": 16},				
 				"JAFBVJPBDIOVPBADBABUABV"	: {"min":50000000, "max":100000000, "fellowship":"CMBF Area Bishop", "military":"CMBF Chief Warrant Officer 2", "business":"CMBF Business Product Inventor", "businessManager":"CMBF Assistant Area Business Manager", "political":"CMBF House Clerk", "investment":"CMBF Senior Asset Manager", "credit_level":1000000000, "code":"JAFBVJPBDIOVPBADBABUABV", "slot": 0.0125, "level": 17},
 				"JSBDVIABVIDUHVADUPHUAH"	: {"min":100000000, "max":125000000, "fellowship":"CMBF Assistant State Bishop", "military":"CMBF Chief Warrant Officer 3", "business":"CMBF Business Golden Product Inventor", "businessManager":"CMBF Area Business Manager", "political":"CMBF Deputy Chief Whip", "investment":"CMBF Senior Asset Manager Gold", "credit_level":1250000000, "code":"JSBDVIABVIDUHVADUPHUAH", "slot": 0.00625, "level": 18},//Deputy Lieutenant
-				"HIOADSOVHOIAHIOHOVHOHHVOAIH"	: {"min":125000000, "max":150000000, "fellowship":"CMBF State Bishop", "military":"CMBF Chief Warrant Officer 4", "business":"CMBF Business Platinum Product Inventor", "businessManager":"CMBF Assistant State Business Manager", "political":"CMBF Chief Whip", "investment":"CMBF Senior Asset Manager Platinum", "credit_level":1500000000, "code":"HIOADSOVHOIAHIOHOVHOHHVOAIH", "slot": 0.003125, "level": 19},//
+				"HIOADSOVHOIAHIOHOVHOHHVOAIH"	: {"min":125000000, "max":150000000, "fellowship":"CMBF State Bishop", "military":"CMBF Chief Warrant Officer 4", "business":"CMBF Business Platinum Product Inventor", "businessManager":"CMBF Assistant State Business Manager", "political":"CMBF Chief Whip", "investment":"CMBF Senior Asset Manager Platinum", "credit_level":150000000, "code":"HIOADSOVHOIAHIOHOVHOHHVOAIH", "slot": 0.003125, "level": 19},//
 				"NKSLFNMKLNDSBFKLNDKNLKDNLKAD"	: {"min":150000000, "max":200000000, "fellowship":"CMBF Assistant Regional Bishop", "military":"CMBF Chief Warrant Officer 5", "business":"CMBF Business Diamond Product Inventor", "businessManager": "CMBF State Business Manager", "political":"CMBF Deputy Majority Leader", "investment":"CMBF Senior Asset Manager Star", "credit_level":200000000, "code":"NKSLFNMKLNDSBFKLNDKNLKDNLKAD", "slot": 0.0015625, "level": 20},//
 				"AOJBHVUOHSUOBVSJBVUJABUIOABU"	: {"min":200000000, "max":225000000, "fellowship":"CMBF Regional Bishop","military":"CMBF Deputy Lieutenant", "business":"CMBF Business Star Product Inventor", "businessManager":"CMBF Assistant Regional Business Manager", "political":"CMBF Majority Leader", "investment":"CMBF Asset Director", "credit_level":2250000000, "code":"AOJBHVUOHSUOBVSJBVUJABUIOABU", "slot": 0.00078125, "level": 21},//Regional Lieutenant
-				"Level 19"	: {"min":225000000, "max":250000000, "fellowship":"CMBF Assistant National Bishop", "military":"CMBF Second Lieutenant", "business":"CMBF Business Product Manager", "businessManager":"CMBF Regional Business Manager", "political":"CMBF Deputy Speaker", "investment":"CMBF Asset Director Gold", "credit_level":2500000000, "code":"OHSBUBSVUIBSDIUBVSUIB", "slot": 0.000390625, "level": 22},//
+				"OHSBUBSVUIBSDIUBVSUIB"	: {"min":225000000, "max":250000000, "fellowship":"CMBF Assistant National Bishop", "military":"CMBF Second Lieutenant", "business":"CMBF Business Product Manager", "businessManager":"CMBF Regional Business Manager", "political":"CMBF Deputy Speaker", "investment":"CMBF Asset Director Gold", "credit_level":2500000000, "code":"OHSBUBSVUIBSDIUBVSUIB", "slot": 0.000390625, "level": 22},//
 				"SDBUIFBVSIBISBVHBVIUBSDI"	: {"min":250000000, "max":300000000, "fellowship":"CMBF National Bishop", "military":"CMBF Lieutenant", "business":"CMBF Business Gold Product Manager", "businessManager":"CMBF Assistant National Business Manager", "political":"CMBF House Speaker", "investment":"CMBF Asset Director Platinum", "credit_level":3000000000, "code":"SDBUIFBVSIBISBVHBVIUBSDI", "slot": 0.0001953125, "level": 23},
 				"IAVBIBAIABUBDIUBVIBUIDZ"	: {"min":300000000, "max":350000000, "fellowship":"CMBF ArchBishop", "military":"CMBF State Lieutenant", "business":"CMBF Business Platinum Product Manager", "businessManager":"CMBF National Business Manager", "political":"CMBF Deputy State Governor", "investment":"CMBF Asset Director Diamond", "credit_level":3500000000, "code":"IAVBIBAIABUBDIUBVIBUIDZ", "slot": 0.00009765625, "level": 24 },//Captain
 				"DFBIHBVSIBIUSDBIUVBIS"	: {"min":350000000, "max":400000000, "fellowship":"CMBF Senior ArchBishop", "military":"CMBF National Lieutenant", "business":"CMBF Business Star Product Manager", "businessManager":"CMBF Assistant Continental Business Manager", "political":"CMBF State Governor", "investment":"CMBF Asset Director Star", "credit_level":4000000000, "code":"DFBIHBVSIBIUSDBIUVBIS", "slot": 0.000048828125, "level": 25},//Senior Captain
@@ -4947,17 +4994,8 @@ WITH CHECK (
 		return this.#b64(crypto.getRandomValues(new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 	}
 
-	static async #rawHash(str) {
-		c
-	}
-	// Never falls back to the note's salt (problem A4)
-	static async #saltedHash(str, salt, formular) {
-		str = String(str);
-		if (typeof salt === "string" && salt.length === 256 && formular != null && String(formular).length === 32) {
-			try { str = this.saltString(str, salt, formular); } catch (_) {}
-		}
-		return this.#rawHash(str);
-	}
+	static async #saltedHash(str, salt, formular) { return this.hashed(str, salt || null, formular || null); }
+	static async #rawHash(str) { return this.hashed(str); }
 	static async #hmacB64(keyStr, msg) {
 		const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(keyStr)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 		return this.#b64(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(String(msg)))));
@@ -4989,46 +5027,7 @@ WITH CHECK (
 		return this.#VALUE_EFFECT[b.transType] ?? 0;
 	}
 
-	// ── Blocks that hand a reference key to a receiver (A11) ──
-	static #REF_SENDERS = new Set([
-		"SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "ADVERT", "SPLIT", "BUYSTOCK", "BUYBOND", "INTERESTPAY",
-		"PROFITSHARING", "GETCREDIT", "EXCHANGE", "STOCKPAY", "BONDPAY", "INVEST", "INVESTRECIEVE", "SOLDSTOCK",
-		"SOLDBOND", "QUOTESTOCK", "QUOTEBOND", "CREDIT", "ADDITEM", "UPDATEITEM", "AGREEMENTREQUEST", "SUGGESTBUDGET",
-	]);
-	static #RECIEVE_SOURCES = ["SEND", "AGREESEND", "BUYPRODUCT", "PRODUCTSUB", "GETCREDIT", "EXCHANGE", "INTERESTPAY"];
-	static #PAIRS = {
-		RECIEVE:       { from: this.#RECIEVE_SOURCES, cap: () => 1, senderOk: (s) => s.transType !== "EXCHANGE" || s.exchangeSide === "buy" },
-		CANCELLED:     { from: this.#RECIEVE_SOURCES, cap: () => 1 },
-		INVESTRECIEVE: { from: ["INVEST"], cap: () => 1 },
-		PROFITRECIEVE: { from: ["PROFITSHARING"], cap: () => 1 },
-		STOCKRECIEVE:  { from: ["STOCKPAY", "QUOTESTOCK"], cap: () => 1 },
-		BONDRECIEVE:   { from: ["BONDPAY", "QUOTEBOND"], cap: () => 1 },
-		VIEWADVERT:    { from: ["ADVERT"], cap: (s) => Math.max(1, parseInt(s.agreement && s.agreement.viewers) || 1) },
-		PUBLISHADVERT: { from: ["ADVERT"], cap: () => Infinity },
-		MERGE:         { from: ["SPLIT"], cap: () => 1 },
-		GETCREDIT:     { from: ["CREDIT"], cap: (s) => parseInt(s.agreement && s.agreement.units) || Infinity },
-		SOLDSTOCK:     { from: ["BUYSTOCK"], cap: () => 1 },
-		SOLDBOND:      { from: ["BUYBOND"], cap: () => 1 },
-		QUOTESTOCK:    { from: ["SOLDSTOCK", "INVESTRECIEVE"], cap: () => 1 },
-		QUOTEBOND:     { from: ["SOLDBOND"], cap: () => 1 },
-		EXCHANGE:      { from: ["EXCHANGE"], cap: () => 1, when: (b) => b.exchangeSide === "buy", senderOk: (s) => s.exchangeSide === "sell" },
-		AGREEMENTSIGN: { from: ["AGREEMENTREQUEST"], cap: () => 1 },
-		BUSINESS:      { from: ["ADDITEM", "UPDATEITEM"], cap: () => 1, noSign: true },
-		VOTE:          { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
-		UNVOTE:        { from: ["ADDITEM", "UPDATEITEM"], cap: () => Infinity },
-		UPDATEBUDGET:  { from: ["SUGGESTBUDGET"], cap: () => 1, when: (b) => !!b.referenceID },
-	};
 
-	// ── What gets hashed (and therefore signed) ──
-	static #HASH_EXCLUDED = ["exchangeNote", "productNote", "buyExchangeNote", "data", "exBlockID", "exFormerBlockID",
-		"exNextBlockID", "productBlockID", "productFormerBlockID", "productNextBlockID", "transHash", "blockHash",
-		"blockSign", "witnesses", "noteSign", "raw"];
-	static #HASH_EXTRA = ["refSign", "chainTag", "settles", "billed", "exchangeSide", "buyCredit", "buyAmount", "payTo",
-		"creditDraw", "splitOf", "childBlockKey", "nextRecipient", "hashScheme", "version", "transSalt", "transFormular",
-		"lastSalt", "lastFormular", "budgetKey", "budgetSign", "productSign", "businessKey", "businessSign",
-		"shareholderKey", "saleKey", "profitKey", "advertPublishers", "viewerID", "voteID", "weight", "investBasis",
-		"withdrawAccount", "loanValue", "lastBlockHash", "lastNoteHash", "defaultKey", "recievedIDs", "nextWalletHASH",
-		"budgetCredit", "transNote", "isExchangeMarketMining", "rankCode", "GAS", "sellerAddress"];
 	static #txHashView(block) {
 		const allowed = new Set([...Object.keys(this.defaultBlock), ...this.#HASH_EXTRA]);
 		const view = {};
@@ -5039,9 +5038,7 @@ WITH CHECK (
 		return view;
 	}
 
-	// ── Clean starting block for handlers (A5, A7) ──
-	static #CARRY_FIELDS = ["agreements", "budgetRefs", "recievedIDs", "exchangeNote", "noteServer", "interestRate",
-		"interestType", "rankPref", "budgetID", "loanValue", "creditType", "noteType", "rankCode", "GAS"];
+	
 	static #txBaseBlock(parent) {
 		const base = JSON.parse(JSON.stringify(this.defaultBlock));
 		base.agreement = ""; base.agreements = {}; base.budgetRefs = [];
@@ -5272,7 +5269,7 @@ WITH CHECK (
 		}
 		const ranks = Object.values(this.#scriptbillRanks);
 		const rank = ranks.find((r) => value >= r.min && value < r.max) || ranks[0];
-		return await this.encrypt(rank.code, note.walletRank);
+		return rank.code;//return await this.encrypt(rank.code, note.walletRank);
 	}
 
 	// Stock / pay from a business budget's partner rules
@@ -5577,7 +5574,7 @@ WITH CHECK (
 				note 		= JSON.parse( this.s.currentNote );
 				
 				if( this.l.user_pass || this.s.user_pass ){
-					this.#password 		= this.#generatePassword( this.l.user_pass || this.s.user_pass );
+					this.#password 		= await this.#generatePassword( this.l.user_pass || this.s.user_pass );
 					
 					if( this.#password ){
 						return this.#password;
@@ -6080,11 +6077,9 @@ WITH CHECK (
 				if( this.#password ){	
 					var string 	=  this.#password;
 
-					let note = Object.assign( this.#note );
-					this.#note = null;
+					
 					//console.log( "private key set: " + this.#privateKeys );
 					note = await this.decrypt( noteEncrypt, await this.hashed( string ) );
-					this.#note = Object.assign(note);
 					
 					//console.log( "decrypted note: " + note, typeof note );
 					//await this.createAlert("Check decrypted note ");
@@ -6697,7 +6692,7 @@ WITH CHECK (
 			
 			if( agreement.senderID && preSign ){
 				agreement.senderKey 	= await this.generateKey(15, true, true );
-				agreement.senderSign    = await this.Sign(agreement.sendKey, agreement.senderID );
+				agreement.senderSign    = await this.Sign(agreement.senderKey, agreement.senderID );
 				var id 				= await this.generateKey(10);				
 				await this.setPrivateKey( agreement.senderKey, id );
 				agreement.senderSignKey = agreement.senderKey;
@@ -7550,7 +7545,6 @@ WITH CHECK (
 		////console.log(" setCurrentNote running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
 		this.funcUp[ this.funcUp.length] = "setCurrentNote";
 		note 		= Object.assign( this.#note ?? note );
-		this.#note = null;
 		try {
 			if( ( ! note || ! note.noteAddress ) && this.#note )
 				note = JSON.parse( JSON.stringify( this.#note ));
@@ -8457,7 +8451,7 @@ WITH CHECK (
 				if( transBlock && transBlock.blockID ){
 					this.nextBlock = JSON.parse( JSON.stringify( transBlock ));
 					this.currentBlockID 	= blockID;
-					const ret_obj 			= JSON.parse(this.s[`rank_calc_result_${noteID}`] ?? "{}");
+					const ret_obj 			= JSON.parse(this.s[`rank_calc_result_${this.#note.noteID}`] ?? "{}");
 					
 					if( ! ret_obj.status || ret_obj.status != "calculated" ){
 						ret_obj.total_notes 	= this.noteFound.length;
@@ -8479,7 +8473,7 @@ WITH CHECK (
 						ret_obj.status 			= "recalculating";
 					}
 					
-					this.s[`rank_calc_result_${noteID}`] = JSON.stringify( ret_obj );
+					this.s[`rank_calc_result_${this.#note.noteID}`] = JSON.stringify( ret_obj );
 					return await this.#calculateWalletRank();
 				} else {
 					return processRank();
@@ -8501,7 +8495,7 @@ WITH CHECK (
 				let ret_obj = {};
 				let noteID  = this.#note.noteAddress.slice(0,12);
 				if( this.rankValue ){
-					for( rank_code in this.#scriptbillRanks ){
+					for( const rank_code in this.#scriptbillRanks ){
 						let rank 	= this.#scriptbillRanks[ rank_code ];
 						
 						if( rank.max <= this.rankValue ){
@@ -8612,7 +8606,7 @@ WITH CHECK (
 					block 		= block[0];
 					if( block && block.rankCode){
 						//the wallet rank ket on a note is the private key used to encrypt and decrypt the user rank in the network.
-						let rankCode 		= await this.decrypt( block.rankCode, note.walletRank );
+						let rankCode 		= block.rankCode;//await this.decrypt( block.rankCode, this.#note.walletRank );
 						
 						if( rankCode != block.rankCode && typeof rankCode == "string" ) {
 							let ranks = this.#scriptbillRanks;
@@ -8635,7 +8629,7 @@ WITH CHECK (
 								return ranks[ Object.keys( ranks )[0] ][ this.#note.rankPref ];
 							}
 						} else {
-							this.errorMessage("Note Didn't Successfully Decrypt the Rank Code on Block");
+							this.errorMessage("Block has no readable code");
 							return false;
 						}
 					} else {
@@ -8701,7 +8695,7 @@ WITH CHECK (
 				
 				let rankValue   = rank_calc ? rank_calc.total_asset: this.rankValue;
 				
-				if( rank.min >= rankValue && rank.max <= rankValue ) {
+				if( rank.min == rankValue && rank.max <= rankValue ) {
 					levelFound = level;
 					break;
 				}
@@ -9855,7 +9849,7 @@ static Base64 = {
 			obj.noteServer 				= server;
 			obj.defaultServer 			= this.#default_scriptbill_server;
 			this.s.processingData = true;
-			if( typeof chrome == "undefined" && chrome.runtime && Object.hasOwn("onMessage") ){
+			if( typeof chrome != "undefined" && chrome.runtime && Object.hasOwn("onMessage") ){
 				chrome.runtime.sendMessage(obj);
 				
 				if( ! server.includes( this.#default_scriptbill_server ) && this.#note ){
@@ -10076,7 +10070,7 @@ static Base64 = {
 			obj.defaultServer 		= this.#default_scriptbill_server;		
 			let response 			= null;
 			this.s.processingData = true;
-			if( typeof chrome != "undefined" && chrome.runtime && Object.hasOwn("onMessage")){
+			if( typeof chrome != "undefined" && chrome.runtime && chrome.runtime.hasOwn("onMessage")){
 				//console.log( "Sending Message", obj );
 				chrome.runtime.sendMessage(obj);
 				chrome.runtime.onMessage.addListener( async (message, sender, sendResponse) => {
@@ -12103,8 +12097,9 @@ static Base64 = {
 			const rawOut = prevRaw ? {
 			...block,
 			data: this.#p2pNewerData(prevRaw.data, block.data),
-			witnesses: ((prevRaw.witnesses || []).length >= (block.witnesses || []).length) ? prevRaw.witnesses : block.witnesses,
-			} : block;
+			// union of both lists, invalid entries dropped (they must be bound to this block and qualified)
+			witnesses: await this.#mergeWitnesses(block, prevRaw.witnesses, block.witnesses),
+			} : { ...block, witnesses: await this.#filterWitnesses(block, block.witnesses) };
 
 			// ============================================================
 			// 1. BLOCKS  (match on blockID, productBlockID or exBlockID)
@@ -14015,7 +14010,13 @@ static Base64 = {
 			else this.successMessage(`Rejected block ${blockID}: ${reason}`);
 
 			report.local  = await this.#deleteBlockLocally(response);
-			report.remote = await this.#deleteBlockRemotely(response, clients);
+			// A block that enough qualified notes have witnessed isn't deleted from the servers on one node's
+			// say-so. The rejection stays local and is broadcast; the witnesses keep their copies.
+			let stored = null;
+			try { stored = (await this.getTransBlock(1, { blockID }))[0]; } catch (_) {}
+			const validWitnesses = await this.#mergeWitnesses(response, response.witnesses, stored && stored.witnesses);
+			report.shielded = validWitnesses.length >= this.#WITNESS_QUORUM;
+			report.remote = report.shielded ? [] : await this.#deleteBlockRemotely(response, clients);
 
 			if (firstTime) {
 				await this.#broadcastRejection(response, reason, clients);
@@ -14166,6 +14167,22 @@ static Base64 = {
 	static async #verifyPairing(response) {
 		const type = response.transType;
 
+		// ── amounts must be real numbers (N4) ──
+		for (const k of ["transValue", "creditDraw"]) {
+			const v = response[k];
+			if (v === undefined || v === null || v === "") continue;
+			const x = Number(v);
+			if (!Number.isFinite(x) || x < 0) return k + " must be a number of zero or more";
+		}
+		if (response.noteValue !== undefined && response.noteValue !== null && response.noteValue !== ""
+			&& !Number.isFinite(Number(response.noteValue))) return "noteValue must be a number";
+
+		// ── only some types may skip the debit (N3) ──
+		if (response.billed === false) {
+			if (!this.#UNBILLED_OK.has(type)) return type + " can't be marked billed:false";
+			if (type === "EXCHANGE" && response.exchangeSide !== "buy") return "only the buy side of an exchange can be billed:false";
+		}
+
 		// ── sending blocks ──
 		if (this.#REF_SENDERS.has(type)) {
 			if (!response.blockRef || !response.signRef) return "sending block has no blockRef/signRef";
@@ -14180,12 +14197,16 @@ static Base64 = {
 		}
 		if (response.creditDraw && !["BUYPRODUCT", "PRODUCTSUB"].includes(type)) return "creditDraw is not allowed on " + type;
 
+		
+
 		// ── receiving blocks ──
 		const rule = this.#PAIRS[type];
 		if (rule && (!rule.when || rule.when(response))) {
 			if (!response.referenceID) return type + " has no referenceID";
 			const sender = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
 			if (!sender || !sender.blockID || !rule.from.includes(sender.transType)) return "no valid sending block for " + type;
+			// the receiving note must hold the same credit as the sender (N5)
+			if (type === "RECIEVE" && sender.noteType !== response.noteType) return "the receiving note's credit type doesn't match the sender's";
 			if (this.isRejectedBlock(sender.blockID)) return "the sending block was rejected";
 			if (rule.senderOk && !rule.senderOk(sender)) return "that sending block can't be received this way";
 			if (!rule.noSign) {
@@ -14275,11 +14296,114 @@ static Base64 = {
 		return null;
 	}
 
+		
+
+	// Types that may be billed:false. Everything else must debit the sender (N3).
+	static #UNBILLED_OK = new Set(["WITHDRAW", "DEPOSIT", "INVEST", "CANCELLED", "AGREESEND", "EXCHANGE"]);
+
+	// A block with no parent starts a chain. It can't bring a balance or a loan with it, and it
+	// can't spend anything (N1, N2). The one exception is an exchange payout (buy side), which is
+	// billed:false so its noteValue has no effect, and which can't have children (see the main path).
+	static #genesisError(response, isExchangeTrans) {
+		const payout = isExchangeTrans && response.transType === "EXCHANGE" && response.exchangeSide === "buy" && response.billed === false;
+		if (!payout && this.#n(response.noteValue) !== 0) return "a block with no parent must start with noteValue 0";
+		if (this.#n(response.loanValue) !== 0) return "a block with no parent can't carry a loanValue";
+		if (response.transType === "CREATE" && this.#n(response.transValue) !== 0) return "CREATE must have transValue 0";
+		if (this.#valueEffect(response) < 0 && this.#n(response.transValue) > 0) return "a block with no parent has nothing to spend";
+		return null;
+	}
+
+	// How a block changes the loan owed (wallet chain and note). INTERESTPAY counts only the
+	// principal part, which its handler must write as principalPaid.
+	static #loanDelta(block) {
+		switch (block.transType) {
+			case "LOAN":        return this.#n(block.transValue);
+			case "BUYPRODUCT":
+			case "PRODUCTSUB":  return this.#n(block.creditDraw);
+			case "INTERESTPAY": return -this.#n(block.principalPaid);
+			default:            return 0;
+		}
+	}
+
+	// Wallet rank from loan history only, so every verifier gets the same answer. Starting rule,
+	// tune it to your policy: every wallet starts at the first level, each #RANK_STEP of principal
+	// repaid moves it up one level, and each late payment moves it down two.
+	static #RANK_STEP = 1000;
+	static #rankFromHistory(prev) {
+		const ranks = Object.values(this.#scriptbillRanks);
+		const up = Math.floor(this.#n(prev && prev.walletRepaid) / this.#RANK_STEP);
+		const down = 2 * this.#n(prev && prev.walletLate);
+		return ranks[Math.max(0, Math.min(ranks.length - 1, up - down))];
+	}
+
+	static #isLoanEvent(b) {
+		if (!this.#LOAN_TYPES.has(b.transType)) return false;
+		return b.transType === "LOAN" || b.transType === "INTERESTPAY" || this.#n(b.creditDraw) > 0;
+	}
+
+	static async #verifyLoanChain(response, fBlock) {
+		// a note that has joined a wallet can't switch wallets or quietly leave
+		if (fBlock && fBlock.loanWallet && response.loanWallet !== fBlock.loanWallet) return "loanWallet changed";
+		if (!this.#isLoanEvent(response)) return null;
+		if (!response.loanWallet) return "loan block has no loanWallet";
+		if (!(await this.Verify(response.loanSign, response.blockID, response.loanWallet))) return "loanSign does not verify";
+
+		const z = { walletLoan: 0, walletBorrowed: 0, walletRepaid: 0, walletLate: 0, loanSeq: -1 };
+		let prev = z;
+		if (response.loanPrev) {
+			prev = (await this.getTransBlock(1, { blockID: response.loanPrev }))[0];
+			if (!prev || this.isRejectedBlock(prev.blockID)) return "previous loan link not found";
+			if (prev.loanWallet !== response.loanWallet) return "previous loan link belongs to another wallet";
+		} else if ((await this.getTransBlock(1, { loanWallet: response.loanWallet })).some((x) => x.blockID !== response.blockID)) {
+			return "this wallet already has a loan chain";
+		}
+		if (this.#n(response.loanSeq) !== this.#n(prev.loanSeq) + 1) return "loanSeq is out of order";
+
+		// each link can only be followed once, so a wallet can't branch off an older, lower total
+		const forks = (await this.getTransBlock(5, { loanPrev: response.loanPrev, loanWallet: response.loanWallet }))
+			.filter((x) => x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
+		if (forks.length) return "that loan link has already been followed";
+
+		const d = this.#loanDelta(response);          // + for LOAN/creditDraw, - principalPaid
+		const exp = {
+			walletLoan:     this.#n(prev.walletLoan) + d,
+			walletBorrowed: this.#n(prev.walletBorrowed) + Math.max(d, 0),
+			walletRepaid:   this.#n(prev.walletRepaid) + Math.max(-d, 0),
+		};
+		if (exp.walletLoan < -1e-9) return "repayment is larger than the wallet's loan";
+		for (const k in exp) if (Math.abs(this.#n(response[k]) - exp[k]) > 1e-9) return `${k} should be ${exp[k]}`;
+
+		const rank = this.#rankFromHistory(prev);     // rank before this block
+		if (response.rankCode !== rank.code) return "rankCode does not match the wallet's loan history";
+		if (d > 0 && exp.walletLoan > this.#n(rank.credit_level) + 1e-9) return "loan exceeds the wallet's credit level";
+		return null;
+	}
+
 	static async #verifyInvest(response) {
 		if (response.transType !== "INVEST") return null;
 		const item = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
 		if (!item || !["ADDITEM", "UPDATEITEM"].includes(item.transType)) return "INVEST does not reference a budget item";
 		if (!item.agreement || item.agreement.budgetID !== response.budgetID) return "INVEST item belongs to another budget";
+		return null;
+	}
+
+	static async #verifyLoan(response, fBlock) {
+		if (response.transType !== "LOAN") return null;
+		const amount = this.#n(response.transValue);
+		if (!(amount > 0)) return "loan amount must be above zero";
+
+		// loanValue has to follow the chain, or a note could reset it and borrow again
+		const prevLoan = this.#n(fBlock.loanValue);
+		if (Math.abs(this.#n(response.loanValue) - (prevLoan + amount)) > 1e-9) return "loanValue does not follow the parent block";
+
+		// recompute the rank from verified figures and compare with the published one
+		const ranks = Object.values(this.#scriptbillRanks);
+		const expected = await this.#txRankCode({ noteType: response.noteType, noteValue: response.noteValue, loanValue: prevLoan, walletRank: "x" });
+		if (response.rankCode !== expected) return "rankCode does not match the note's balance";
+
+		// credit limit for that rank, minus what's already borrowed
+		const rank = ranks.find((r) => r.code === expected);
+		if (!rank || amount > this.#n(rank.credit_level) - prevLoan + 1e-9) return "loan exceeds the rank's credit level";
 		return null;
 	}
 
@@ -14324,7 +14448,8 @@ static Base64 = {
 			
 			this.l.alreadyVerified 		= JSON.stringify( alreadyVerified );
 			
-			let isExchangeTrans 	= this.#isExchangeMarketMining || this.#isExchangeDeposit;
+			// Decided only from the block itself (N2). The verifier's own mining/deposit flags don't count.
+			let isExchangeTrans 	= false;
 
 			response 			= await this.verifyExchangeBlock(response);
 
@@ -14377,7 +14502,8 @@ static Base64 = {
 				}
 			}
 			if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
-				const genesisErr = (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
+				const genesisErr = this.#genesisError(response, isExchangeTrans)
+					|| (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
 					|| await this.#verifyPairing(response);
 				if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
 				this.response = response;
@@ -14425,7 +14551,8 @@ static Base64 = {
 				}
 
 				if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
-					const genesisErr = (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
+					const genesisErr = this.#genesisError(response, isExchangeTrans)
+					|| (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
 						|| await this.#verifyPairing(response);
 					if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
 					this.response = response;
@@ -14529,6 +14656,15 @@ static Base64 = {
 			if( response.productID || this.#productTrans.includes( response.transType ) ){
 				//this.checkProductBlock( response );
 			}
+
+			if( response.transType === "AGREEMENTRECIEVE"){
+				let checkAgree = await this.#verifyAgreementRecieve(response);
+
+				if(! checkAgree ){
+					this.#rejectResponse(`Couldn't verify your agreement transaction`, response);
+					return false;
+				}
+			}
 			
 			//checking the budget block for authencity
 			if( this.#budgetTrans.includes( response.transType ) ){
@@ -14620,7 +14756,7 @@ static Base64 = {
 			
 			
 			if (isExchangeTrans && !(fBlock && fBlock.blockID)) {
-				const mErr = await this.#verifyPairing(response) || await this.#checkMarketPayout(response);
+				const mErr = this.#genesisError(response, isExchangeTrans) || await this.#verifyPairing(response) || await this.#checkMarketPayout(response);
 				if (mErr) { this.#rejectResponse(mErr, response); return false; }
 				this.response = response;
 				this.sendData(response);
@@ -14678,6 +14814,10 @@ static Base64 = {
 					await this.createAlert('Block Hash Calculation Failed');
 					return true;
 				} */
+				if (fBlock.exchangeSide === "buy" && fBlock.billed === false) {
+					this.#rejectResponse("an exchange payout block can't have a child block", response);
+					return false;
+				}
 				const nvErr = await this.#checkNoteValue(fBlock, response, !!this.splitBlock);
 				if (nvErr) { this.#rejectResponse(nvErr, response); return false; }
 				
@@ -14776,88 +14916,9 @@ static Base64 = {
 
 				//checking the agreements, budgets and subscriptions that may exists on the note.			
 				
-				if( ! response.witnesses ){
-					response.witnesses 	= [];
-				}
-				
-				//to verify a transaction block, your own block must also be verified.
-				//also verifiers can't be more than 12 for data bulky reasons.
-				//also, the node must have not verified other node to have this honor.
-				//we check that by checking the verifyID handler, a variable on the verifiers
-				//block. This means before calculating the note's hash, the verifyID must be deleted
-				if( response.witnesses.length < 24 && ! this.#note.verifyID && this.#note.blockID != response.blockID ){
-					//we get the transaction block of the verifier.
-					this.blockID 	= this.#note.blockID;
-					let block 		= await this.getTransBlock(1, {blockID: this.#note.blockID});
-					block 			= block[0];
-					
-					if(  block && ((block.witnesses && block.witnesses.length >= 3) || block.transType == "CREATE" ) ){
-						//checking the integrity of the verified block.
-						let x, verify = {}, veriBlock, isVerified = true, isWitness 	= false;
-						for( x = 0; x < block.witnesses.length; x++ ) {
-							verify 			= block.witnesses[x];
-							this.blockID 	= verify.verifyID;
-							veriBlock 		= await this.getTransBlock(1, {blockID: verify.verifyID});
-							veriBlock 		= veriBlock[0];
-							
-							if( ! veriBlock ) {
-								response.witnesses.splice(x,1);
-								continue;
-							}
-
-							//checking if verify block is in this blockchain
-							let backBlock 	= await this.getTransBlock(1,{nextBlockID:await this.hashed(veriBlock.blockID, veriBlock.transSalt ?? "", veriBlock.transFormular ?? "")})
-														
-							if(backBlock.length){
-								isWitness	= true;
-								break;
-							}
-							isVerified			= await this.Verify(veriBlock.blockSign, veriBlock.blockKey, verify.verifyID );
-							
-							//no need of calculating the remaining verifiers.
-							if( isVerified === false ) {
-								isVerified = true;
-								response.witnesses.splice(x,1);
-								continue;
-							}
-							
-							//after verifying the verifiers block. we continue in verifying
-							//signature on the verified block
-							
-							isVerified 			= await this.Verify(verify.Sign, veriBlock.blockKey, (verify.verifyID + verify.verifyTime));
-							
-							//no need of calculating the remaining verifiers.
-							if( isVerified === false ) {
-								isVerified = true;
-								response.witnesses.splice(x,1);
-								continue;
-							}
-						}
-
-						if(isWitness){
-							return;
-						}
-						
-						//we will only allow this node to verify blocks if the node too has been
-						//verified by other nodes.
-						if( isVerified || block.transType == "CREATE"){
-							//set the new verify time.
-							verify.verifyTime 		= this.currentTime();
-							verify.verifyID 		= block.blockID;
-							let signTxt				= verify.verifyID + verify.verifyTime;
-							verify.Sign 			= await this.Sign(this.#note.blockKey, signTxt);
-							this.verifyID 			= response.blockID;
-							let details 			= JSON.parse( JSON.stringify( response ));
-							details.transType 	= "UPDATE";
-							details.transValue = 0;
-							this.generateScriptbillTransactionBlock( details, this.#note );
-							response.witnesses.push( verify );
-							const  client =  this.createClient();
-							client.from("blocks").update(response).eq("blockID", response.blockID);
-							this.savePersistently(response,"verifyblocks");
-						} 
-					}
-				}
+				// Keep only witness entries that are bound to this block and come from qualified notes.
+				// This node adds its own entry in #postAccept, after the block is stored.
+				response.witnesses = await this.#filterWitnesses(response, response.witnesses);
 				
 				
 				//this.storeBlock();
@@ -16827,6 +16888,21 @@ static Base64 = {
 		this.funcUp[ this.funcUp.length] 	= "storeBlock";
 
 				if (response && response.blockID && this.isRejectedBlock(response.blockID)) return false;
+		// A block this note already witnessed isn't verified again. Any new valid witnesses are merged into
+		// our copy, and if the copy we were handed differs from ours (another hash, or another witness list),
+		// our verified copy is pushed back out to the servers and peers.
+		if (response && response.blockID) {
+			const held = await this.#witnessGet(response.blockID);
+			if (held) {
+				const sameBody = response.blockHash === held.blockHash;
+				const merged = await this.#mergeWitnesses(held, held.witnesses, sameBody ? response.witnesses : []);
+				const ids = (l) => (l || []).map((w) => w && w.verifyID).sort().join(",");
+				const changed = ids(merged) !== ids(held.witnesses);
+				if (changed) { held.witnesses = merged; await this.#witnessPut(held); }
+				if (changed || !sameBody || ids(response.witnesses) !== ids(merged)) await this.#witnessReshare([held]);
+				return true;
+			}
+		}
 		
 		const saveResponse = async (response, note)=>{
 			let trivKey;
@@ -18612,131 +18688,24 @@ static Base64 = {
 		return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
 	}
 
-	static async hashed(string = "", salt = "", formular = "", algo = ''){
-		//console.log("hashed running " + this.funcUp[ this.funcUp.length]);
-		this.funcUp[ this.funcUp.length] = "hashed";
+	static async hashed(string, salt = null, formular = null) {
+		if (string === undefined || string === null || string === "") {
+			throw new Error("hashed: empty input");
+		}
+		let str = typeof string === "string" ? string : this.#canon(string);   // objects hash the same regardless of key order
 
-		if(! salt && this.#note && this.#note.noteSalt ){
-			salt = this.#note.noteSalt;
+		if (salt != null || formular != null) {
+			if (typeof salt !== "string" || salt.length !== 256 || String(formular).length !== 32) {
+				throw new Error("hashed: salt must be 256 chars and formular 32 digits");
+			}
+			str = this.saltString(str, salt, String(formular));
 		}
 
-		if( ! formular && this.#note && this.#note.noteFormular ){
-			formular = this.#note.noteFormular;
-		}
-		
-		let algoKeys = ["A", "D", "E", "H", "M", "P", "R", "R2", "R3", "RL", "S1", "S3", "S22", "S25", "S38", "S51", "T"];
-		try {
-			if( ! string )
-				string = Date.now().toString();
-			
-			if( algo == '' ){
-				if( string && typeof string == 'string' ){
-					
-					if( formular && salt && salt.length == 256 && formular.length == 32 && ! this.#salted )
-						string = this.saltString(string, salt, formular )
-
-					return await this.hashString( string );//CryptoJS.SHA256( string ).toString(CryptoJS.enc.Base64);
-				}
-					
-				else
-					return false;
-			}
-			
-			algo = algo.split("-");
-			
-			if( algo.length > 3 ) {
-				this.errorMessage("note algo not properly configured");
-				return false;
-			}
-			
-			let notConf = false;
-			let x, hash, data, key;
-			
-			if( ! CryptoJS ){
-				this.errorMessage("Can't hash without hashing functions installed");
-				return false;
-			}
-			
-			hash 		= string;
-			
-			for( x = 0; x < algo.length; x++ ){
-				if( algoKeys.indexOf( algo[x] ) == -1 )
-					notConf = true;
-				
-				switch( algo[x] ){
-					case "A" :
-						if( CryptoJS.AES ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.AES.encrypt( data, key );
-						}
-					break;
-					
-					case "D" :
-						if( CryptoJS.DES ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.DES.encrypt( data, key );
-						}
-					break;
-					
-					case "E":
-						if( CryptoJS.EvpKDF ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.EvpKDF.encrypt( data, key );
-						}
-					break;
-					case "H":
-						if( CryptoJS.HMAC ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.HMAC( data, key );
-						}
-					break;
-					
-					case "M":
-						if( CryptoJS.MD5 ){
-							hash = CryptoJS.MD5( hash );
-						}
-					break;
-					case "P":
-						if( CryptoJS.PBKDF2 ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.PBKDF2.encrypt( data, key );
-						}
-					break;
-					case "R":
-					if( CryptoJS.RC4 ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.EvpKDF.encrypt( data, key );
-						}
-					break;
-					case "R2":
-					if( CryptoJS.RC4Drop ){
-							data = hash.slice(0, Math.round( hash.length / 2 ) );
-							key  = hash.slice( Math.round( hash.length / 2 ), hash.length );
-							hash = CryptoJS.EvpKDF.encrypt( data, key );
-						}
-					break;
-				}
-			}
-			
-			if( notConf ){
-				this.errorMessage("note algo not properly configured");
-				return false;
-			}
-			
-			return hash;
-		} catch(e){
-			this.errorMessage(e.toString());
-			console.error(e);
-			return false;
-		}
-		
+		const bytes = new TextEncoder().encode(str);
+		const digest = await crypto.subtle.digest("SHA-256", bytes);
+		return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 	}
+
 	static async requireLogin(){
 		//console.log("requireLogin running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] = "requireLogin";
@@ -20250,8 +20219,8 @@ static Base64 = {
 				
 				let ranks = this.#scriptbillRanks;
 				await this.setPrivateKey( this.#note.rankKey );
-				let rankCode = await this.#decrypt( block.rankCode );
-				let rank	= ranks[ rankCode.split("|")[0] ];
+				let rankCode = block.rankCode || "";
+				let rank	= ranks[ rankCode ];
 				let creditLevel = 0;
 				if( rank ){
 					creditLevel = rank.credit_level;
@@ -21637,7 +21606,7 @@ static Base64 = {
 						this.l[ trivKey ] = JSON.stringify( rankStore );
 					}
 					//console.log("rank: " + rank, typeof rank );
-					newBlock.rankCode  = await this.encrypt( rank, note.walletRank );
+					newBlock.rankCode  = rank;//await this.encrypt( rank, note.walletRank );
 					
 					if( rankStore.loanValue ){
 						note.loanValue 	= rankStore.loanValue;
@@ -22020,14 +21989,8 @@ static Base64 = {
 							let rankCredit = 100;
 							let rank;
 							
-							if( note.walletRank ) {
-								userRank 			= await this.decrypt( userRank, note.walletRank );
-								rank				= this.#scriptbillRanks[ userRank ];
-								
-								if( rank && rank.code == userRank ) {
-									rankCredit 	= rank.credit_level;
-								}
-							}
+							rank = this.#scriptbillRanks[ userRank ];
+							if( rank && rank.code == userRank ) rankCredit = rank.credit_level;
 							
 							//arrange to set up the loan balance of the recipient
 							this.account = await this.getAccountData();
@@ -28201,24 +28164,214 @@ static Base64 = {
 		return (this.#n(this.currentTime()) - this.#n(prev.transTime)) <= period ? prev : null;
 	}
 
-	// Witnessing, after a block has been accepted (A10)
+	// ═══════════════════════════ WITNESSES ═══════════════════════════
+	// A witness entry is { verifyID, verifyTime, blockID, blockHash, Sign }.
+	//   verifyID   the witness note's own latest block. Other verifiers look it up to judge the witness.
+	//   blockID /  the block being witnessed. Both go into the signed text, so an entry can't be
+	//   blockHash  copied from one block onto another.
+	//   Sign       Sign(witness blockKey, blockID|blockHash|verifyID|verifyTime)
+	// A note may witness only if its chain meets the stake rules below (#witnessQualified).
+	static #WITNESS_MAX        = 24;
+	static #WITNESS_QUORUM     = 3;                         // valid witnesses that stop one node deleting a block from the servers
+	static #WITNESS_MIN_STAKE  = 1000;                      // noteValue - loanValue at the witness block, in that note's own credit
+	static #WITNESS_MIN_BLOCKS = 5;                         // value-moving blocks on the witness chain
+	static #WITNESS_MIN_PEERS  = 2;                         // different notes that have paid the witness chain
+	static #WITNESS_MIN_AGE    = 7 * 24 * 60 * 60 * 1000;   // ms from the chain's first block to the witness entry
+	static #WITNESS_CACHE_MS   = 10 * 60 * 1000;
+	static #WITNESS_DIR        = "witnessedblocks";         // permanent local copies of blocks this note witnessed
+	static #witnessQualCache   = new Map();                 // "verifyID|verifyTime" -> { ok, why, until }
+
+	static #witnessText(blockID, blockHash, verifyID, verifyTime) {
+		return [blockID ?? "", blockHash ?? "", verifyID ?? "", verifyTime ?? ""].join("|");
+	}
+
+	// Every block on one note's chain, oldest first (chainTag is the same on all of them).
+	static async #chainBlocks(tag) {
+		const client = this.createClient();
+		if (!client || !tag) return [];
+		const { data } = await client.from("blocks").select("raw").eq("raw->>chainTag", tag).limit(1000);
+		return (data || []).map((r) => r && r.raw)
+			.filter((b) => b && b.blockID && !this.isRejectedBlock(b.blockID))
+			.sort((a, b) => this.#n(a.transTime) - this.#n(b.transTime));
+	}
+
+	// Can the note behind block vb witness at verifyTime? Returns { ok, why }.
+	static async #witnessQualified(vb, verifyTime) {
+		const key = vb.blockID + "|" + verifyTime;
+		const hit = this.#witnessQualCache.get(key);
+		if (hit && hit.until > Date.now()) return hit;
+		const done = (ok, why = "") => {
+			const r = { ok, why, until: Date.now() + this.#WITNESS_CACHE_MS };
+			if (this.#witnessQualCache.size > 5000) this.#witnessQualCache.clear();
+			this.#witnessQualCache.set(key, r);
+			return r;
+		};
+		const t = this.#n(verifyTime);
+		if (!vb.chainTag) return done(false, "witness block has no chainTag");
+		if (vb.transType === "CREATE") return done(false, "a note with only a CREATE block can't witness");
+		if (this.#n(vb.transTime) > t) return done(false, "witness block is newer than the witness entry");
+
+		const chain = (await this.#chainBlocks(vb.chainTag)).filter((b) => this.#n(b.transTime) <= t);
+
+		// The witness must sign from its latest block, so one balance can't be passed from note to note
+		// and used to witness again from each old block.
+		if (chain.some((b) => b.blockID !== vb.blockID && this.#n(b.transTime) > this.#n(vb.transTime))) {
+			return done(false, "witness did not sign from its latest block");
+		}
+		const stake = this.#n(vb.noteValue) + this.#valueEffect(vb) * this.#n(vb.transValue) - this.#n(vb.loanValue);
+		if (stake < this.#WITNESS_MIN_STAKE) return done(false, "witness stake is below the minimum");
+
+		const moving = chain.filter((b) => this.#valueEffect(b) !== 0 && this.#n(b.transValue) > 0);
+		if (moving.length < this.#WITNESS_MIN_BLOCKS) return done(false, "witness chain has too few transactions");
+		if (!chain.length || t - this.#n(chain[0].transTime) < this.#WITNESS_MIN_AGE) return done(false, "witness chain is too new");
+
+		const peers = new Set();
+		for (const b of moving.filter((x) => this.#valueEffect(x) > 0 && x.referenceID).slice(-30)) {
+			const s = (await this.getTransBlock(1, { blockID: b.referenceID }))[0];
+			if (s && s.chainTag && s.chainTag !== vb.chainTag) peers.add(s.chainTag);
+			if (peers.size >= this.#WITNESS_MIN_PEERS) break;
+		}
+		if (peers.size < this.#WITNESS_MIN_PEERS) return done(false, "witness chain hasn't been paid by enough other notes");
+		return done(true);
+	}
+
+	static async #validWitness(block, w, seenTags) {
+		if (!w || typeof w !== "object" || !w.verifyID || !w.Sign) return false;
+		if (w.blockID !== block.blockID || w.blockHash !== block.blockHash) return false;
+		const now = this.#n(this.currentTime());
+		if (this.#n(w.verifyTime) > now + 5 * 60 * 1000) return false;            // no entries dated in the future
+		if (this.#n(w.verifyTime) < this.#n(block.transTime)) return false;      // nor before the block existed
+		const vb = (await this.getTransBlock(1, { blockID: w.verifyID }))[0];
+		if (!vb || !vb.blockID || !vb.blockKey || vb.blockID === block.blockID || this.isRejectedBlock(vb.blockID)) return false;
+		if (!vb.chainTag || vb.chainTag === block.chainTag || seenTags.has(vb.chainTag)) return false;   // one entry per note, none on your own blocks
+		const ok = await this.Verify(w.Sign, vb.blockKey, this.#witnessText(block.blockID, block.blockHash, w.verifyID, w.verifyTime));
+		if (!ok) return false;
+		if (!(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
+		seenTags.add(vb.chainTag);
+		return true;
+	}
+
+	// Keep only valid entries, earliest first, at most #WITNESS_MAX. Earliest-first means a flood of late
+	// entries can't push out the witnesses a block already has.
+	static async #filterWitnesses(block, list) {
+		const out = [], seenTags = new Set(), seenIDs = new Set();
+		const sorted = (Array.isArray(list) ? list : []).filter(Boolean)
+			.sort((a, b) => this.#n(a.verifyTime) - this.#n(b.verifyTime));
+		for (const w of sorted) {
+			if (out.length >= this.#WITNESS_MAX) break;
+			if (seenIDs.has(w.verifyID)) continue;
+			seenIDs.add(w.verifyID);
+			try { if (await this.#validWitness(block, w, seenTags)) out.push(w); } catch (e) { console.error(e); }
+		}
+		return out;
+	}
+	static async #mergeWitnesses(block, a, b) {
+		return this.#filterWitnesses(block, [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]);
+	}
+
+	// ── permanent local copies of witnessed blocks ──
+	static async #witnessDir() {
+		try {
+			const root = await navigator.storage.getDirectory();
+			return await root.getDirectoryHandle(this.#WITNESS_DIR, { create: true });
+		} catch (e) { console.error(e); return null; }
+	}
+	static #witnessFile(blockID) { return String(blockID).replace(/[^A-Za-z0-9]/g, "_") + ".json"; }
+	static async #witnessPut(block) {
+		const dir = await this.#witnessDir();
+		if (!dir || !block || !block.blockID) return false;
+		try {
+			const fh = await dir.getFileHandle(this.#witnessFile(block.blockID), { create: true });
+			const w = await fh.createWritable();
+			await w.write(JSON.stringify(block));
+			await w.close();
+			return true;
+		} catch (e) { console.error(e); return false; }
+	}
+	static async #witnessGet(blockID) {
+		const dir = await this.#witnessDir();
+		if (!dir || !blockID) return null;
+		try {
+			const fh = await dir.getFileHandle(this.#witnessFile(blockID));
+			return JSON.parse(await (await fh.getFile()).text());
+		} catch (_) { return null; }
+	}
+	// Returns up to `limit` witnessed blocks, rotating through the store on each call so every block
+	// gets re-shared over time.
+	static async #witnessAll(limit = 200) {
+		const dir = await this.#witnessDir();
+		if (!dir) return [];
+		const names = [];
+		try { for await (const name of dir.keys()) names.push(name); } catch (e) { console.error(e); return []; }
+		names.sort();
+		let start = parseInt(this.l.witnessShareCursor || "0", 10) || 0;
+		if (start >= names.length) start = 0;
+		const pick = names.slice(start, start + limit);
+		this.l.witnessShareCursor = String(start + pick.length);
+		const out = [];
+		for (const name of pick) {
+			try {
+				const b = JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+				if (b && b.blockID && !this.isRejectedBlock(b.blockID)) out.push(b);
+			} catch (_) {}
+		}
+		return out;
+	}
+
+	// Push our verified copies back to the main server, each block's exchange-market server and peers.
+	// saveBlock merges witness lists, so this restores deleted blocks and repairs edited ones.
+	static async #witnessReshare(blocks) {
+		const list = (blocks || []).filter((b) => b && b.blockID && !this.isRejectedBlock(b.blockID));
+		for (const b of list) {
+			const clients = [this.createClient()];
+			const ex = b.exchangeNote;
+			if (ex && ex.noteServer && ex.noteKey) clients.push(this.#clientFor(ex.noteServer, ex.noteKey));
+			for (const c of clients.filter(Boolean)) {
+				try { await this.saveBlock(b, c); } catch (e) { console.error(e); }
+			}
+			this.#p2pSeen.add(b.blockID);
+		}
+		if (list.length && this.#p2pPeers.size) {
+			for (let i = 0; i < list.length; i += 20) this.#p2pGossip(list.slice(i, i + 20), null, 0);
+		}
+		return list.length;
+	}
+
+	// Witnessing, after a block has been accepted (A10). Merges the witness lists we know about, adds
+	// this note if it qualifies, keeps a permanent copy and re-shares the merged block.
 	static async #postAccept(response) {
 		try {
 			if (!response || !response.blockID) return;
+			if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
 			if (!this.#note || !this.#note.blockID || !this.#note.blockKey || response.blockID === this.#note.blockID) return;
-			if ((response.witnesses || []).length >= 24) return;
+
+			const stored = (await this.getTransBlock(1, { blockID: response.blockID }))[0];
+			const block = JSON.parse(JSON.stringify(response));
+			block.witnesses = await this.#mergeWitnesses(block, stored && stored.witnesses, response.witnesses);
 
 			const mine = (await this.getTransBlock(1, { blockID: this.#note.blockID }))[0];
-			if (!mine || !(mine.transType === "CREATE" || (mine.witnesses || []).length >= 3)) return;
-			if ((response.witnesses || []).some((w) => w && w.verifyID === mine.blockID)) return;
+			if (!mine || !mine.blockID || mine.chainTag === block.chainTag) return;
 
-			const entry = { verifyID: mine.blockID, verifyTime: this.currentTime() };
-			entry.Sign = await this.Sign(this.#note.blockKey, entry.verifyID + entry.verifyTime);
-			if (!entry.Sign) return;
+			// A note witnesses a block once. Its latest block changes over time, so check the local copy,
+			// not just verifyID.
+			const held = await this.#witnessGet(block.blockID);
+			let signed = !!held;
+			if (!held && block.witnesses.length < this.#WITNESS_MAX) {
+				const verifyTime = String(this.currentTime());
+				const q = await this.#witnessQualified(mine, verifyTime);
+				if (!q.ok) return;   // this note doesn't qualify to witness yet
+				const entry = { verifyID: mine.blockID, verifyTime, blockID: block.blockID, blockHash: block.blockHash };
+				entry.Sign = await this.Sign(this.#note.blockKey,
+					this.#witnessText(entry.blockID, entry.blockHash, entry.verifyID, entry.verifyTime));
+				if (!entry.Sign) return;
+				block.witnesses.push(entry);
+				signed = true;
+			}
 
-			const witnesses = [...(response.witnesses || []), entry];
-			const client = this.createClient();
-			if (client) await client.from("blocks").update({ raw: { ...response, witnesses } }).eq("blockID", response.blockID);
+			if (signed) {
+				await this.#witnessPut(block);
+				await this.#witnessReshare([block]);
+			}
 		} catch (e) { console.error(e); }
 	}
 
@@ -28239,6 +28392,7 @@ static Base64 = {
 	static #p2pHandledOffers = new Set();
 	static #p2pVerified      = new Map();   // cache of checked rtc signatures
 	static #p2pTimer         = null;
+	static #p2pTicks = 0;
 	static #p2pRtc           = null;        // what we publish in our latest block's data.rtc
 
 	static #p2pID() {
@@ -28285,14 +28439,21 @@ static Base64 = {
 		if (peers) {
 			for (let i = 0; i < blocks.length; i += 20) sent = Math.max(sent, this.#p2pGossip(blocks.slice(i, i + 20), null, 0));
 		}
-		return { uploaded, failed, peers: sent };
+		// Blocks this note witnessed are its to keep and re-share, not just its own blocks.
+		const witnessed = await this.#witnessReshare(await this.#witnessAll(limit));
+		return { uploaded, failed, peers: sent, witnessed };
 	}
 
 	static async startPeerNetwork({ intervalMs = 20000 } = {}) {
 		if (typeof RTCPeerConnection === "undefined") { this.errorMessage("WebRTC is not available in this browser."); return false; }
 		if (this.#p2pTimer) return true;
 		await this.shareMyBlocks({ peers: false });
-		const tick = async () => { try { await this.#p2pTick(); } catch (e) { console.error(e); } };
+		const tick = async () => {
+			try { await this.#p2pTick(); } catch (e) { console.error(e); }
+			// about every 15 ticks, re-share own and witnessed blocks so deleted or edited copies come back
+			this.#p2pTicks = (this.#p2pTicks + 1) % 15;
+			if (this.#p2pTicks === 0) { try { await this.shareMyBlocks({ peers: true }); } catch (e) { console.error(e); } }
+		};
 		await tick();
 		this.#p2pTimer = setInterval(tick, Math.max(5000, intervalMs));
 		return true;
@@ -30201,7 +30362,7 @@ static Base64 = {
 				rankStore = { rank, value: 0, loanValue: 0 };
 				this.l[trivKey] = JSON.stringify(rankStore);
 			}
-			building.rankCode = await this.encrypt(rank, note.walletRank);
+			building.rankCode = rank;//await this.encrypt(rank, note.walletRank);
 			if (rankStore.loanValue) note.loanValue = rankStore.loanValue;
 			if (rankStore.value)     note.rankValue = rankStore.value;
 		}
@@ -32603,10 +32764,9 @@ static Base64 = {
 			// Compute rank credit limit.
 			let userRank = this.block && this.block.rankCode ? this.block.rankCode : null;
 			let rankCredit = 100;
-			if (note.walletRank && userRank) {
-				const decrypted = await this.decrypt(userRank, note.walletRank);
-				const rank = this.#scriptbillRanks[decrypted];
-				if (rank && rank.code === decrypted) rankCredit = rank.credit_level;
+			if (userRank) {
+				const rank = this.#scriptbillRanks[userRank];
+				if (rank && rank.code === userRank) rankCredit = rank.credit_level;
 			}
 
 			this.account = await this.getAccountData() || {};
@@ -35380,170 +35540,65 @@ static Base64 = {
 		return await this.#calculateNextBlockID( this.#note, seed, depth, walletID, run );
 	}
 
-	static #blockEncrypt(data, iv, key){
-		const encrypted = CryptoJS.AES.encrypt(
-			"Your text to encrypt",
-			key,
-			{
-				iv: iv,
-				mode: CryptoJS.mode.CBC,
-				padding: CryptoJS.pad.Pkcs7
-			}
-		);
-		return  encrypted.ciphertext.toString(CryptoJS.enc.Hex);	
+	// Turns any key string into a fixed AES-256 key and IV
+	static #blockKeyMaterial(keyStr) {
+		const key = CryptoJS.SHA256("scriptbill-key|" + keyStr);   // 32 bytes
+		const iv  = CryptoJS.MD5("scriptbill-iv|" + keyStr);       // 16 bytes
+		return { key, iv };
 	}
 
-	static #blockDecrypt(ciphertext, iv, key){
-		const decrypted = CryptoJS.AES.decrypt(
-			{
-				ciphertext: CryptoJS.enc.Hex.parse(ciphertext)
-			},
+	// Every ID becomes exactly 32 bytes: a 64-char hex ID is used as is, anything else is hashed
+	static #toBlockWords(seed) {
+		const s = String(seed);
+		return /^[0-9a-f]{64}$/.test(s) ? CryptoJS.enc.Hex.parse(s) : CryptoJS.SHA256(s);
+	}
+
+	static #blockEncrypt(seed, keyStr) {
+		const { key, iv } = this.#blockKeyMaterial(keyStr);
+		const enc = CryptoJS.AES.encrypt(this.#toBlockWords(seed), key, {
+			iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.NoPadding,
+		});
+		return enc.ciphertext.toString(CryptoJS.enc.Hex);   // always 64 hex chars
+	}
+
+	/*
+	static blockEncrypt(seed, keyStr) {
+		return this.#blockEncrypt(seed, keyStr);
+	}
+
+	static blockDecrypt(id, keyStr) {
+		return this.#blockDecrypt(id, keyStr);
+	} */
+
+	static #blockDecrypt(id, keyStr) {
+		const { key, iv } = this.#blockKeyMaterial(keyStr);
+		const dec = CryptoJS.AES.decrypt(
+			CryptoJS.lib.CipherParams.create({ ciphertext: CryptoJS.enc.Hex.parse(id) }),
 			key,
-			{
-				iv: iv,
-				mode: CryptoJS.mode.CBC,
-				padding: CryptoJS.pad.Pkcs7
-			}
+			{ iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.NoPadding },
 		);
-		return decrypted.toString(CryptoJS.enc.Utf8);
+		return dec.toString(CryptoJS.enc.Hex);              // the previous 64-char ID
 	}
 
 	//Scriptbill function can help us trace the blocks that belong to a particular note
-	static async #calculateNextBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
-		//console.log("calculateNextBlockID running " + this.funcUp[ this.funcUp.length]);
-		this.funcUp[ this.funcUp.length] = "calculateNextBlockID";
-		if( ! this.runned )
-			this.runned = 0;
-				
-		//the note secret is the key the note has used to calculate the note'this.s unique block ID.
-		//the first seed of the note is the current time the note was created. From that time the seed will now be the 
-		//current block ID
-		
-		try {
-
-			if( this.executeStrictly && this.note )
-				note = JSON.parse( JSON.stringify( this.note ));
-			
-			if( ! note && this.#note )
-				note 	= JSON.parse( JSON.stringify( this.#note ));
-			
-			if( note && ( note.noteSecret || note.exchangeKey ) ){
-				if( note.blockID && ! seed ){
-					seed = note.blockID;
-				}
-				
-				else if( ! seed ){
-					seed = this.currentTime().toString();
-				}
-				var id 				= await this.generateKey(10);
-				await this.setPrivateKey( note.exchangeKey ? note.exchangeKey : note.noteSecret, id );
-				
-				//console.log( "FUNC: calculateNextBlockID: Params: noteSecret: " + note.noteSecret + " seed: " + this.seed + " runned: " + ++this.runned );
-				
-				if( run >= depth ) {
-
-					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					let iv 		= CryptoJS.enc.Hex.parse( key );
-					let value   = this.#blockEncrypt( seed, iv, key );
-					//value = CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
-					//console.log( this.#isProductID || this.#isExchangeID || this.#isWalletHASH, seed, note.noteSecret, id );
-
-					if( this.#isProductID || this.#isExchangeID || this.#isWalletHASH ){
-						let client = this.createClient();
-						if( this.#isProductID){
-							const {data} = await client.from("blocks").select("*").eq("productBlockID", value).select();
-
-							if( data && data.length ){
-								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
-							}
-						}
-
-						if( this.#isExchangeID ){
-							const {data} = await client.from("blocks").select("*").eq("exBlockID", value).select();
-
-							if( data && data.length ){
-								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
-							}
-						}
-
-						if( this.#isWalletHASH ){
-							const {data} = await client.from("blocks").select("*").eq("walletHASH", value).select();
-
-							if( data && data.length ){
-								return await this.#calculateNextBlockID(note, value, depth, walletID, run );
-							}
-						}
-					}
-					return value;
-				}
-				else {
-					let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-					let iv 		= Crypto.enc.Hex.parse(key);
-					seed 		= this.#blockEncrypt( seed, iv, key );
-					//seed 		= CryptoJS.MD5( value.toString()).toString( CryptoJS.enc.Base64 );
-					run++;
-					return await this.#calculateNextBlockID( note, seed, depth, walletID, run );			
-				}
-			} else {
-				return seed;
-			}
-		} catch(e){
-			this.errorMessage(e.toString());
-			console.error(e);
-			return seed;
-		}
-		
+	static async #calculateNextBlockID(note = false, seed = false, depth = 1, walletID = false) {
+		note = note || this.#note;
+		if (!note) return seed;
+		const secret = walletID ? note.walletID : (note.exchangeKey || note.noteSecret);
+		if (!secret) return seed;
+		let id = seed || note.blockID || this.currentTime();
+		for (let i = 0; i < depth; i++) id = this.#blockEncrypt(id, secret);
+		return id;
 	}
-	
-	static async #calculateFormerBlockID( note = false, seed = false, depth = 1, walletID = false, run = 1 ){
-		//console.log("calculateFormerBlockID running " + this.funcUp[ this.funcUp.length] );
-		this.funcUp[ this.funcUp.length] = "calculateFormerBlockID";
-		if( ! this.frunned )
-			this.frunned = 0;
-		
-		//the note key is a private key to the note secret, while the note secret is a private key to the note address. 
-		//the note address is what is generally known in the network.
-			
-		
-		if( this.executeStrictly && this.note )
-			note = JSON.parse( JSON.stringify( this.note ));
-		
-		
-		if( ! note && this.#note )
-			note 	= JSON.parse( JSON.stringify( this.#note ));
-			
-		
-		if(  note && note.noteSecret ){
-			if( note.blockID && ! seed ){
-				seed = note.blockID;
-			}
-			
-			else if( ! seed ){
-				seed = this.currentTime().toString();
-			}
-			var id 				= await this.generateKey(10);
-			await this.setPrivateKey( note.noteSecret, id );
-			
-			//console.log( "FUNC: calculateFormerBlockID: Params: noteKey: " + this.#note.noteKey + " seed: " + this.seed + " runned: " + ++this.frunned );
-			let key 	= walletID ? note.walletID : await this.getPublicKey(id);
-			let iv 		= CryptoJS.enc.Hex.parse(key);
-			if( run == depth ) {
-				let value = this.#blockDecrypt( seed, iv, key );
-				return value;
-			}
-			else {
-				seed = this.#blockDecrypt( seed, iv, key );
-				seed = parseInt( seed );
-				
-				if( seed )
-					return seed;
-				
-				run++;
-				this.#calculateFormerBlockID( note, seed, depth, walletID, run );	
-			}
-		} else {
-			return seed;
-		}
+
+	static async #calculateFormerBlockID(note = false, seed = false, depth = 1, walletID = false) {
+		note = note || this.#note;
+		if (!note) return seed;
+		const secret = walletID ? note.walletID : (note.exchangeKey || note.noteSecret);
+		if (!secret) return seed;
+		let id = seed || note.blockID;
+		for (let i = 0; i < depth; i++) id = this.#blockDecrypt(id, secret);
+		return id;
 	}
 	
 	static async traceBlockIDFromAddress( address = undefined ){
