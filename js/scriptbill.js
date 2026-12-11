@@ -67,7 +67,9 @@
 		// loan chain (loanSign is left out: it signs the blockID and is checked on its own)
 		"loanWallet", "loanPrev", "loanSeq", "walletLoan", "walletBorrowed", "walletRepaid", "walletLate", "principalPaid",
 		"advertRoot", "refundID", "refundPayer", "refundTo", "refunds", "autoLoan", "execID", "execIndex",
-		"refereeTag", "refereeRef", "refereeKey"];
+		"refereeTag", "refereeRef", "refereeKey",
+		// 2.1.0: deal confirmations (T9), security payouts (T30, T31), signed market figures (X2, N9)
+		"pairOf", "payOf", "marketState"];
 
 	
 
@@ -474,7 +476,10 @@ CREATE TRIGGER trg_blocks_updated_at         BEFORE UPDATE ON public.blocks     
 CREATE TRIGGER trg_exchange_notes_updated_at BEFORE UPDATE ON public.exchange_notes FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ============================================================
--- ROW LEVEL SECURITY (permissive: replace with your own rules)
+-- ROW LEVEL SECURITY
+-- Deletion stays with the network: any node can delete a block it rejects, and honest nodes and witnesses
+-- reshare blocks deleted wrongly. created_at is stamped by the server, and a stored block can't be
+-- rewritten in place (only "data" and added witnesses). Same as scriptbill_rls_hardening.sql.
 -- ============================================================
 ALTER TABLE public.blocks         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exchange_notes ENABLE ROW LEVEL SECURITY;
@@ -484,14 +489,80 @@ ALTER TABLE public.adverts        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agreements     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notes          ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "blocks_all"         ON public.blocks         FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "exchange_notes_all" ON public.exchange_notes FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "budgets_all"        ON public.budgets        FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "products_all"       ON public.products       FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "adverts_all"        ON public.adverts        FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "agreements_all"     ON public.agreements     FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "notes_all"          ON public.notes          FOR ALL USING (true) WITH CHECK (true);
-	`;
+-- -- server-side created_at --
+CREATE OR REPLACE FUNCTION public.sb_force_created_at() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.created_at := NOW();
+    RETURN NEW;
+END;
+$$;
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements','notes'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_created_at ON public.%I', t, t);
+        EXECUTE format('CREATE TRIGGER trg_%s_created_at BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.sb_force_created_at()', t, t);
+    END LOOP;
+END $$;
+
+-- -- blocks: content is immutable once stored --
+CREATE OR REPLACE FUNCTION public.sb_blocks_guard_update() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    merged   JSONB := OLD.raw;
+    new_data JSONB := NEW.data;
+BEGIN
+    IF NEW.raw ? 'data' THEN
+        merged := jsonb_set(merged, '{data}', NEW.raw->'data', true);
+    END IF;
+    -- witnesses can be added, never removed
+    IF COALESCE(NEW.raw->'witnesses', '[]'::JSONB) @> COALESCE(OLD.raw->'witnesses', '[]'::JSONB) THEN
+        merged := jsonb_set(merged, '{witnesses}', COALESCE(NEW.raw->'witnesses', '[]'::JSONB), true);
+    END IF;
+    NEW := OLD;
+    NEW.raw        := merged;
+    NEW.data       := new_data;
+    NEW.updated_at := NOW();
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_blocks_guard_update ON public.blocks;
+CREATE TRIGGER trg_blocks_guard_update BEFORE UPDATE ON public.blocks
+    FOR EACH ROW EXECUTE FUNCTION public.sb_blocks_guard_update();
+
+-- -- row level security --
+DROP POLICY IF EXISTS "blocks_all"         ON public.blocks;
+DROP POLICY IF EXISTS "exchange_notes_all" ON public.exchange_notes;
+DROP POLICY IF EXISTS "budgets_all"        ON public.budgets;
+DROP POLICY IF EXISTS "products_all"       ON public.products;
+DROP POLICY IF EXISTS "adverts_all"        ON public.adverts;
+DROP POLICY IF EXISTS "agreements_all"     ON public.agreements;
+DROP POLICY IF EXISTS "notes_all"          ON public.notes;
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements','notes'] LOOP
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_select', t);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_insert', t);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_update', t);
+        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_delete', t);
+        EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT USING (true)', t || '_select', t);
+        EXECUTE format('CREATE POLICY %I ON public.%I FOR INSERT WITH CHECK (true)', t || '_insert', t);
+    END LOOP;
+    -- nodes delete rejected blocks and their rows (blocks updates are limited by the trigger above).
+    -- notes are left out: a stored note can't be overwritten or deleted through the public key.
+    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements'] LOOP
+        EXECUTE format('CREATE POLICY %I ON public.%I FOR UPDATE USING (true) WITH CHECK (true)', t || '_update', t);
+        EXECUTE format('CREATE POLICY %I ON public.%I FOR DELETE USING (true)', t || '_delete', t);
+    END LOOP;
+END $$;
+
+GRANT DELETE ON public.blocks, public.exchange_notes, public.budgets, public.products,
+                public.adverts, public.agreements TO anon, authenticated;
+`;
 
 	/**
 	 * ALTER TABLE public.blocks ENABLE ROW LEVEL SECURITY;
@@ -4649,7 +4720,7 @@ WITH CHECK (
 	//send transaction types in array.
 	static #transSend = ['SEND'/*Normal Sending Money*/, "AGREESEND"/**Indicates that a transaction has been sent by an agreement */, 'INVEST'/*A Special Transaction Type That Describes an Investment, Different From Defined Stock or Bond Investment, used majorly by exchange market notes to invest in other exchange note. An INVEST transaction is a MINING transaction*/, 'STOCKPAY'/*Describes a Dividend Payment*/, 'BUYPRODUCT'/*Describes the Purchase of a Product*/, 'BUYSTOCK'/*Describes the Purchase of a Stock*/, 'BUYBOND'/*Describes the Purchase of a Bond*/, 'BONDPAY'/*Describes an Interest Payment*/, 'PROFITSHARING'/*Describes a Profit Sharing Transaction*/, 'PRODUCTSUB'/*Describes a Product Subscription Transaction*/, 'CANCELLED'/*Describes a Cancelled Transaction*/, 'INTERESTPAY'/*A transaction type to pay interest from a loan*/, "CONFIRM"/*A trnasaction block teling the network that a fiat credit deposit has been confirmed by the crediter and the depositor can recieve the credits involved in the transaction. a crediter may use CANCELLED transaction to stop his credit from going to the depositor. The depositor must honor this request with an AGREEMENTSIGN transaction to release the withdraw credit to be usable by the note holder.*/, "WITHDRAW"/*This transaction indicates to the network that a user with a fiat or Crypto credit Type for instance USD has indicated withdrawal. Indicating withdrawal for a Scriptbill credit type, because it'this.s possible will not work because no one will have the fiat credit type to supply.*/, 'ADVERT'/*This is a transaction type that creates awareness to a product in the network. The creator must invest some money into this transaction to be recieved by users who will engage on the transaction base on ad rules set by the creator, unlike other advert promotion which the users who engage in ads only reward the company and it's affiliates.*/, "EXECUTEBUDGET"/*This is a send transaction that indicate a budget item has been executed. The reason for customizing this send transaction for budgets is to help distinguish between a budget been executed and a normal send transaction from a credit note.*/, "EXCHANGE", /* A Transaction like the WITHDRAW transaction but to hold another credit type, instead of for physical values. */];
 	
-	static #version 	= "2.0.0";
+	static #version 	= "2.1.0";   // 2.1.0: see #UPGRADE_CUTOFF and the review fixes
 	
 	//recieve transaction types in array.
 	static #transRecieve = ['RECIEVE'/*Normal Recieve Transaction From SEND*/, 'INVESTRECIEVE'/*Describes the reception of an Investment from INVEST*/, 'PROFITRECIEVE'/*Describes the reception of profit from PROFITSHARING*/, 'STOCKRECIEVE'/*Describes the reception of a Stock when purchased*/, 'BONDRECIEVE'/*Describes the reception of Bond when Purchased*/, "VIEWADVERT"/*Used to recieve payment from an advertiser when viewing an advert on a Scriptbill Database*/, "PUBLISHADVERT"/*This is recieved when publishing an advert from the Scriptbill Database on your site, Your site must be a Scriptbill integrated website for this to work, else there will be no way to detect viewership on the scriptbill database without that.*/, "EXCHANGE"/* exchange transaction can also be used to recieve a transaction when the exchanger was sending a credit and to send when the sender recieving a credit*/ ];
@@ -5012,30 +5083,33 @@ WITH CHECK (
 	
 
 	// ──────────────────────────────────────────────────────────────────────────
-	// Public test hooks — needed because setup callbacks in the test blocks are
-	// defined OUTSIDE the class, so they cannot reference private fields directly.
-	// These are the ONLY way to touch private state from a test block.
+	// Test hooks (N6). They reach private state, so any script on the page could use them to read
+	// noteSecret and every key ring. They only work when #TEST_HOOKS is set to true in the source,
+	// which a test build does; a production build leaves it false and every hook throws.
+	// The flag is private and static, so nothing outside the class can switch it on.
 	// ──────────────────────────────────────────────────────────────────────────
-	static async __testSetNote()                		{ if(! this.#note){ this.#note = await this.#getCurrentNote();} this.setCurrentNote(this.#note); }
-	static __testGetNote()                    { return this.#note ? JSON.parse(JSON.stringify(this.#note)) : null; }
-	static __testSetCurrentNote(note)         { this.#currentNote = note ? JSON.parse(JSON.stringify(note)) : null; }
-	static __testGetCurrentNote()             { return this.#currentNote ? JSON.parse(JSON.stringify(this.#currentNote)) : null; }
-	static __testSetShareValue(v)             { this.#shareValue = v; }
-	static __testGetShareValue()              { return this.#shareValue; }
-	static __testSetBudgetSecret(s)           { this.#budgetSecret = s; }
-	static __testGetBudgetSecret()            { return this.#budgetSecret; }
-	static __testSetAgreeBlock(b)             { this.#agreeBlock = b ? JSON.parse(JSON.stringify(b)) : null; }
-	static __testSetProductBlock(b)           { this.#productBlock = b ? JSON.parse(JSON.stringify(b)) : null; }
-	static __testSetIsExchangeMining(b)       { this.#isExchangeMarketMining = b; }
-	static __testSetIsExchangeDeposit(b)      { this.#isExchangeDeposit = b; }
-	static __testSetSplitNote(n)              { this.#splitNote = n ? JSON.parse(JSON.stringify(n)) : null; }
-	static __testSetSetPass(p)                { this.#set_pass = p; }
-	static __testSetAccount(a)                { this.account = a; }
-	static __testSetCountError(n)             { this.countError = n; }
-	static __testSetSeed(s)                   { this.seed = s; }
-	static __testSetMigrated(type)            { this.#txMigrated.add(type); }
-	static __testClearMigrated(type)          { this.#txMigrated.delete(type); }
-	static __testHasMigrated(type)            { return this.#txMigrated.has(type); }
+	static #TEST_HOOKS = false;
+	static #testGuard() { if (!this.#TEST_HOOKS) throw new Error("Scriptbill test hooks are disabled in this build"); }
+	static async __testSetNote()                		{ this.#testGuard(); if(! this.#note){ this.#note = await this.#getCurrentNote();} this.setCurrentNote(this.#note); }
+	static __testGetNote()                    { this.#testGuard(); return this.#note ? JSON.parse(JSON.stringify(this.#note)) : null; }
+	static __testSetCurrentNote(note)         { this.#testGuard(); this.#currentNote = note ? JSON.parse(JSON.stringify(note)) : null; }
+	static __testGetCurrentNote()             { this.#testGuard(); return this.#currentNote ? JSON.parse(JSON.stringify(this.#currentNote)) : null; }
+	static __testSetShareValue(v)             { this.#testGuard(); this.#shareValue = v; }
+	static __testGetShareValue()              { this.#testGuard(); return this.#shareValue; }
+	static __testSetBudgetSecret(s)           { this.#testGuard(); this.#budgetSecret = s; }
+	static __testGetBudgetSecret()            { this.#testGuard(); return this.#budgetSecret; }
+	static __testSetAgreeBlock(b)             { this.#testGuard(); this.#agreeBlock = b ? JSON.parse(JSON.stringify(b)) : null; }
+	static __testSetProductBlock(b)           { this.#testGuard(); this.#productBlock = b ? JSON.parse(JSON.stringify(b)) : null; }
+	static __testSetIsExchangeMining(b)       { this.#testGuard(); this.#isExchangeMarketMining = b; }
+	static __testSetIsExchangeDeposit(b)      { this.#testGuard(); this.#isExchangeDeposit = b; }
+	static __testSetSplitNote(n)              { this.#testGuard(); this.#splitNote = n ? JSON.parse(JSON.stringify(n)) : null; }
+	static __testSetSetPass(p)                { this.#testGuard(); this.#set_pass = p; }
+	static __testSetAccount(a)                { this.#testGuard(); this.account = a; }
+	static __testSetCountError(n)             { this.#testGuard(); this.countError = n; }
+	static __testSetSeed(s)                   { this.#testGuard(); this.seed = s; }
+	static __testSetMigrated(type)            { this.#testGuard(); this.#txMigrated.add(type); }
+	static __testClearMigrated(type)          { this.#testGuard(); this.#txMigrated.delete(type); }
+	static __testHasMigrated(type)            { this.#testGuard(); return this.#txMigrated.has(type); }
 
 		// ═══════════════════════════ FOUNDATION ═══════════════════════════
 	static #clientCache = new Map();
@@ -5125,6 +5199,9 @@ WITH CHECK (
 	static #valueEffect(b) {
 		if (!b || b.billed === false) return 0;
 		if ((b.transType === "SOLDSTOCK" || b.transType === "SOLDBOND") && b.sellOf) return -1;
+		// 2.1.0: dividends and bond interest debit the note that pays them (X3, T30). Before, the payer wasn't
+		// debited while the holder was credited, so every payout created credit.
+		if ((b.transType === "STOCKPAY" || b.transType === "BONDPAY") && this.#isV21(b)) return -1;
 		return this.#VALUE_EFFECT[b.transType] ?? 0;
 	}
 
@@ -5646,204 +5723,443 @@ WITH CHECK (
 		}
 	}//Mjd1SHhLVWJXbW5tMml2ckdwNm1JdU9XajlRbzFa
 	
+	// The password is never stored. It's held in memory for this page only, to open an uploaded note file
+	// and to encrypt a downloaded note. Logged-in notes are opened with the session key instead (NOTE VAULT).
 	static async #getPassword( userInput = "", note = false ){
-		//console.log("getPassword running!!! " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
 		this.funcUp[ this.funcUp.length] = "#getPassword";
 		try {
-			if( ! this.binary && this.s.uploaded ){
-				this.binary = await this.resolvePersistentData( this.s.uploaded, 'binaries', false );
+			if( userInput ){
+				this.#password = await this.#generatePassword( userInput );
+				return this.#password;
 			}
-									
-			if( ( this.l.uploadedNote || this.binary ) && ! this.#passwordKey && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
-				
-				//console.log( userInput == "" , ! this.s.user_input , this.alertDetails, this.s.user_input,  userInput);
-				if( userInput == "" && ! this.s.user_input && this.alertDetails )
-					userInput 	= await this.createPrompt("No Current Note Found Logged In, But an Uploaded Note was Found!, Please enter your Password For This Note.", "");
-				
-				if( userInput != "" || this.s.user_input  ) {
-					
-					if( ! userInput )
-						userInput 		= this.s.user_input;
-					
-					this.l.user_pass   	= userInput;
-					this.#password 		= await this.#generatePassword( userInput );
-					//this.l.user_pass 		= this.#password;
-					
-					//if done with it we remove the input.
-					if( this.s.user_input )
-						delete this.s.user_input;
-					
-				} 
-				
-				//next we debinarilize the note.
-				if( ! this.binary )
-					this.binary 		= this.l.uploadedNote;
-				
-				let debinarilize 	= await this.debinarilize();
-				
-				//setting the password as private key to decrypt the note.
-				var string 	= this.#password;
-				let note 	= Object.assign(this.#note ?? {} );
-				this.#note 	= null;
-				//now let'this.s decrypt the note.
-				console.log(`debinarilize: `, debinarilize );
-				note 		= await this.decrypt( debinarilize, await this.hashed( string ) );
-				this.#note 	= Object.assign( note );
-				//the note must be jsonable for to be sure it was correctly decrypted.
-				if( this.isJsonable( note ) ){
-					this.#note 		= JSON.parse( note );
-					
-							
-					//return the password gotten,
-					return this.#password;
-				} else {
-					//return false; no password gotten and no note to generate the password for..
-					return false;
-				}			
-			}  else if( this.s.currentNote && this.isJsonable( this.s.currentNote ) ){
-				//console.log( "current note is true. Stored password: " + this.l.user_pass );
-				note 		= JSON.parse( this.s.currentNote );
-				
-				if( this.l.user_pass || this.s.user_pass ){
-					this.#password 		= await this.#generatePassword( this.l.user_pass || this.s.user_pass );
-					
-					if( this.#password ){
-						return this.#password;
-					} else {
-						this.errorMessage( "No Password was found logged in" );
-						return false;
-					}
-				} else {
-					this.errorMessage("no password was found logged in for note " + note.noteAddress + " We will be logging the note out to re login again.");
-					delete this.s.currentNote;
-					return false;
-				}
-			} else if( ( note || this.l.uploadedNote ) && ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ){
-					userInput 		= this.s.user_input;
-					
-					if( ! userInput && this.alertDetails )				
-						userInput 		= await this.createPrompt("We couldn't find a password connected to this note. Please enter the password for this note", "");
-					
-					if( userInput != "" ){
-						this.l.user_pass 	= userInput;
-						this.#password 		= await this.#generatePassword( userInput );
-						
-						//this.l.user_pass 	= this.#password;
-						return this.#password;
-					} else {
-						this.errorMessage("We couldn't retrieve the logged password key for this note " + note.noteAddress );
-						return false;
-					}
-			} else {
-				this.errorMessage("No Uploaded Note or Real Scriptbill Note Data was Found while trying to get password");
-				return false;
-			}
+			if( this.#password ) return this.#password;
+			const typed = await this.#askPassword("Enter the password for your Scriptbill note");
+			if( ! typed ) return false;
+			this.#password = await this.#generatePassword( typed );
+			return this.#password;
 		} catch(e){
 			console.error(e);
 			this.errorMessage(e.toString());
 			return false;
 		}
 	}
-	
-	static async #getCurrentNote(){		
-		////console.log("getCurrentNote running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length]);
+	// ═══════════════════════════ NOTE VAULT ═══════════════════════════
+	// The password is never stored. While a note is logged in it's kept encrypted with a session key:
+	//   * setCurrentNote creates the key when there isn't one (and only setCurrentNote changes it). It's a
+	//     non-extractable AES-GCM key kept in IndexedDB, so page scripts can use it but can't copy it out.
+	//     Where IndexedDB isn't available it lives in memory for this page only.
+	//   * #getCurrentNote uses it to open the stored note.
+	//   * Everything is filed under a username (the session barrier). The last username is remembered in
+	//     localStorage, so the user isn't asked every time. Usernames aren't secret; the key is what protects.
+	//   * Public fields (address, type, value, wallet, account data the pages show) stay readable in
+	//     s.currentNote; everything else is in the encrypted "vault" field.
+	//   * Optional transaction PIN: the signing material (noteSecret, blockKey, salts, key rings) is wrapped
+	//     again with a key derived from the PIN, and only unlocked for a few minutes to sign blocks.
+	//   * The password is only needed to open an uploaded note file and to encrypt a download (logout).
+	static #VAULT_DB         = "scriptbillVault";
+	static #vaultMem         = new Map();                 // username -> CryptoKey, when IndexedDB can't be used
+	static #pinKey           = null;                      // PIN-derived CryptoKey while transactions are unlocked
+	static #pinUntil         = 0;
+	static #PIN_UNLOCK_MS    = 15 * 60 * 1000;
+	static #PIN_ITERATIONS   = 600000;
+	static #PUBLIC_NOTE_FIELDS = new Set([
+		"noteAddress", "noteType", "creditType", "walletID", "noteValue", "loanValue", "rankValue", "blockID",
+		"transTime", "transType", "transValue", "noteServer", "motherKey", "rankPref", "withdrawalStance",
+		"accountData", "referee", "refRewarded", "refRewardedAgain", "walletAccepted", "version", "noteID",
+		"contacts", "supabaseUrl",
+	]);
+	// what moves money: wrapped again by the transaction PIN when one is set
+	static #SIGNING_FIELDS = new Set([
+		"noteSecret", "blockKey", "BMKey", "shareKey", "budgetID", "noteProducts", "profitKeys", "noteBudgets",
+		"businesses", "agreements", "budgetKeys", "budgetKey", "shareKeys", "businessKeys", "unfulfilled",
+		"sentRefs", "transKey", "noteSalt", "noteFormular", "stockNotes", "bondNotes", "walletRank",
+	]);
+
+	static #userSlug(name) { return String(name || "default").trim().toLowerCase().replace(/[^a-z0-9_.@-]/g, "_").slice(0, 64) || "default"; }
+	static #activeUser() {
+		let u = null;
+		try { u = this.s.scriptbillUser || this.l.scriptbillUser; } catch (_) {}
+		return this.#userSlug(u || "default");
+	}
+
+	// The username a note is filed under. Remembered for next time.
+	static setActiveUser(name) {
+		const u = this.#userSlug(name);
+		// another user's note mustn't stay in this tab
+		if (u !== this.#activeUser()) {
+			try { delete this.s.currentNote; } catch (_) {}
+			this.#note = null;
+			this.lockTransactions();
+		}
+		try {
+			this.s.scriptbillUser = u;
+			this.l.scriptbillUser = u;
+			const known = JSON.parse(this.l.scriptbillUsers || "[]");
+			if (!known.includes(u)) { known.push(u); this.l.scriptbillUsers = JSON.stringify(known.slice(-20)); }
+		} catch (_) {}
+		return u;
+	}
+	static getActiveUser() { return this.#activeUser(); }
+	static getKnownUsers() { try { return JSON.parse(this.l.scriptbillUsers || "[]"); } catch (_) { return []; } }
+
+	static async #vaultDB() {
+		if (typeof indexedDB === "undefined") return null;
+		return new Promise((resolve) => {
+			try {
+				const req = indexedDB.open(this.#VAULT_DB, 1);
+				req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("keys")) req.result.createObjectStore("keys"); };
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = () => resolve(null);
+			} catch (_) { resolve(null); }
+		});
+	}
+	static async #vaultKeyGet(user = this.#activeUser()) {
+		if (this.#vaultMem.has(user)) return this.#vaultMem.get(user);
+		const db = await this.#vaultDB();
+		if (!db) return null;
+		const key = await new Promise((resolve) => {
+			try {
+				const r = db.transaction("keys", "readonly").objectStore("keys").get("vault:" + user);
+				r.onsuccess = () => resolve(r.result || null);
+				r.onerror = () => resolve(null);
+			} catch (_) { resolve(null); }
+		});
+		if (key) this.#vaultMem.set(user, key);
+		return key;
+	}
+	// Only setCurrentNote calls this. A new key makes every older stored copy unreadable.
+	static async #vaultKeyCreate(user = this.#activeUser()) {
+		const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+		this.#vaultMem.set(user, key);
+		const db = await this.#vaultDB();
+		if (db) {
+			await new Promise((resolve) => {
+				try {
+					const tx = db.transaction("keys", "readwrite");
+					tx.objectStore("keys").put(key, "vault:" + user);
+					tx.oncomplete = () => resolve(true);
+					tx.onerror = () => resolve(false);
+				} catch (_) { resolve(false); }
+			});
+		}
+		return key;
+	}
+	static async #vaultKeyDelete(user = this.#activeUser()) {
+		this.#vaultMem.delete(user);
+		const db = await this.#vaultDB();
+		if (!db) return;
+		await new Promise((resolve) => {
+			try {
+				const tx = db.transaction("keys", "readwrite");
+				tx.objectStore("keys").delete("vault:" + user);
+				tx.oncomplete = () => resolve(true);
+				tx.onerror = () => resolve(false);
+			} catch (_) { resolve(false); }
+		});
+	}
+
+	static async #sealKey(key, obj) {
+		const iv = crypto.getRandomValues(new Uint8Array(12));
+		const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+		const out = new Uint8Array(12 + ct.byteLength);
+		out.set(iv, 0); out.set(new Uint8Array(ct), 12);
+		return this.#b64(out);
+	}
+	static async #openKey(key, sealed) {
+		try {
+			const raw = this.#unb64(sealed);
+			const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, key, raw.slice(12));
+			return JSON.parse(new TextDecoder().decode(pt));
+		} catch (_) { return null; }
+	}
+
+	static async #pinKeyFrom(pin, salt) {
+		const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pin)), "PBKDF2", false, ["deriveKey"]);
+		return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: this.#unb64(salt), iterations: this.#PIN_ITERATIONS },
+			base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+	}
+	static #pinUnlocked() { return !!this.#pinKey && Date.now() < this.#pinUntil; }
+
+	static #persistHandle(user = this.#activeUser()) { return "currentNote_" + user; }
+
+	// Note -> stored record (public header + encrypted vault).
+	static async #packNote(note, key) {
+		const header = {}, secret = {}, signing = {};
+		for (const [k, v] of Object.entries(note)) {
+			if (k.startsWith("__")) continue;
+			if (this.#PUBLIC_NOTE_FIELDS.has(k)) header[k] = v;
+			else if (this.#SIGNING_FIELDS.has(k)) signing[k] = v;
+			else secret[k] = v;
+		}
+		// the pages show a business count and the budget's public key, never the secrets themselves
+		header.businessCount = Array.isArray(note.businesses) ? note.businesses.length : 0;
+		header.budgetID = "";
+		try { if (note.budgetID) header.budgetID = (await this.#budgetPubOf(note)) || ""; } catch (_) {}
+		if (note.pinSalt) {
+			header.pinSet = true;
+			secret.pinSalt = note.pinSalt;
+			if (Object.prototype.hasOwnProperty.call(note, "noteSecret") && this.#pinKey) {
+				secret.pinVault = await this.#sealKey(this.#pinKey, signing);
+			} else if (note.__pinVault) {
+				secret.pinVault = note.__pinVault;          // locked: keep the wrapped signing data as it was
+			} else {
+				throw new Error("transactions are locked; unlock with the PIN before saving the note");
+			}
+		} else {
+			Object.assign(secret, signing);
+		}
+		header.vaultV = 1;
+		header.vault = await this.#sealKey(key, secret);
+		return header;
+	}
+
+	// Stored record -> note. Without the PIN unlocked, a PIN-protected note comes back without its signing data.
+	static async #unpackNote(record, key) {
+		if (!record || !record.vault || !key) return null;
+		const secret = await this.#openKey(key, record.vault);
+		if (!secret) return null;
+		const note = {};
+		for (const [k, v] of Object.entries(record)) if (!["vault", "vaultV", "pinSet", "businessCount", "budgetID"].includes(k)) note[k] = v;
+		const pinVault = secret.pinVault;
+		delete secret.pinVault;
+		Object.assign(note, secret);
+		if (pinVault) {
+			const signing = this.#pinUnlocked() ? await this.#openKey(this.#pinKey, pinVault) : null;
+			if (signing) Object.assign(note, signing);
+			else {
+				note.__pinVault = pinVault;
+				if (record.budgetID) note.budgetID = record.budgetID;   // public key only, while locked
+			}
+		} else if (record.budgetID && !note.budgetID) {
+			note.budgetID = record.budgetID;
+		}
+		return note;
+	}
+
+	// The stored record for the active user: this tab's copy, the extension session, or the persisted copy,
+	// whichever is newest.
+	static async #storedRecord() {
+		let rec = null;
+		try { if (this.s.currentNote && this.isJsonable(this.s.currentNote)) rec = JSON.parse(this.s.currentNote); } catch (_) {}
+		if (!rec && typeof chrome !== "undefined" && chrome && chrome.storage && chrome.storage.session) {
+			try {
+				const got = await chrome.storage.session.get("currentNote");
+				if (got && got.currentNote && this.isJsonable(got.currentNote)) rec = JSON.parse(got.currentNote);
+			} catch (_) {}
+		}
+		let persisted = null;
+		try {
+			const p = await this.getDataPersistently(this.#persistHandle(), "userNotes", false);
+			persisted = p && this.isJsonable(p) ? JSON.parse(p) : (p && typeof p === "object" ? p : null);
+		} catch (_) {}
+		try {
+			const l = this.l[this.#persistHandle()];
+			const lc = l && this.isJsonable(l) ? JSON.parse(l) : null;
+			if (lc && lc.noteAddress && (!persisted || this.#n(lc.transTime) > this.#n(persisted.transTime))) persisted = lc;
+		} catch (_) {}
+		if (persisted && persisted.noteAddress && (!rec || (rec.noteAddress === persisted.noteAddress && this.#n(persisted.transTime) > this.#n(rec.transTime)))) rec = persisted;
+		return rec && rec.noteAddress ? rec : null;
+	}
+
+	// Is a note logged in for the active user? Works on every page without the password.
+	static async isLoggedIn() {
+		const user = this.#activeUser();
+		const key = await this.#vaultKeyGet(user);
+		const rec = key ? await this.#storedRecord() : null;
+		const ok = !!(key && rec && rec.vault && await this.#openKey(key, rec.vault));
+		return { loggedIn: ok, user, noteAddress: ok ? rec.noteAddress : "", noteType: ok ? rec.noteType : "",
+			pinSet: !!(rec && rec.pinSet), unlocked: !(rec && rec.pinSet) || this.#pinUnlocked() };
+	}
+
+	// Synchronous restore for page code that reads s.currentNote right away: puts the active user's encrypted
+	// record back into this tab. It can't open the note; isLoggedIn() / resumeSession() check the key.
+	static restoreSessionSync() {
+		try {
+			const l = this.l[this.#persistHandle()];
+			const lc = l && this.isJsonable(l) ? JSON.parse(l) : null;
+			if (!lc || !lc.vault) return false;
+			const sc = this.s.currentNote && this.isJsonable(this.s.currentNote) ? JSON.parse(this.s.currentNote) : null;
+			if (!sc || (sc.noteAddress === lc.noteAddress && this.#n(lc.transTime) > this.#n(sc.transTime)) || !sc.vault) this.s.currentNote = l;
+			return true;
+		} catch (_) { return false; }
+	}
+
+	// One-time upgrade for a browser logged in by an older version, which kept the password in localStorage
+	// (user_pass) next to the note (currentNote). Opens the old record with it once, stores the note in the
+	// new format and forgets the password. Returns true when the note was moved over.
+	static async migrateLegacySession(password, recordText) {
+		try {
+			if (!password || !recordText || !this.isJsonable(recordText)) return false;
+			const rec = JSON.parse(recordText);
+			if (!rec || !rec.noteAddress || rec.vault) return false;
+			this.#password = await this.#generatePassword(password);
+			const note = await this.#legacyOpenNote(rec, this.#password);
+			if (!note) return false;
+			this.#note = note;
+			return !!(await this.setCurrentNote(note));
+		} catch (e) { console.error(e); return false; }
+	}
+
+	// A new tab starts with empty sessionStorage. If the active user is logged in, put the note back.
+	static async resumeSession() {
+		const st = await this.isLoggedIn();
+		if (st.loggedIn && (!this.s.currentNote || !this.isJsonable(this.s.currentNote))) {
+			const rec = await this.#storedRecord();
+			if (rec) this.s.currentNote = JSON.stringify(rec);
+		}
+		return st;
+	}
+
+	// Forget the logged-in note on this device: key, stored copies, session copies.
+	static async #forgetSession(user = this.#activeUser()) {
+		await this.#vaultKeyDelete(user);
+		try { await this.savePersistently("null", "userNotes", this.#persistHandle(user)); } catch (_) {}
+		try { delete this.l[this.#persistHandle(user)]; } catch (_) {}
+		delete this.s.currentNote;
+		delete this.s.uploadedNote;
+		delete this.s.uploaded;
+		delete this.l.uploadedNote;
+		delete this.l.currentNote;      // left by older versions
+		delete this.l.user_pass;        // left by older versions
+		delete this.s.user_pass;
+		try { if (typeof chrome !== "undefined" && chrome && chrome.storage && chrome.storage.session) await chrome.storage.session.remove("currentNote"); } catch (_) {}
+		this.#note = null;
+		this.#password = false;
+		this.lockTransactions();
+	}
+
+	// Log out: download the note encrypted with the password (asked twice), then forget it on this device.
+	static async logout(download = true) {
+		if (download) {
+			const saved = await this.download_note("", true, true);
+			if (!saved) return false;
+		}
+		await this.#forgetSession();
+		return true;
+	}
+
+	// ── transaction PIN ──
+	static lockTransactions() {
+		this.#pinKey = null; this.#pinUntil = 0;
+		// drop the unlocked signing data from memory too
+		if (this.#note && this.#note.pinSalt) for (const k of this.#SIGNING_FIELDS) delete this.#note[k];
+	}
+
+	static async unlockTransactions(pin) {
+		const user = this.#activeUser();
+		const key = await this.#vaultKeyGet(user);
+		const rec = key ? await this.#storedRecord() : null;
+		const secret = rec ? await this.#openKey(key, rec.vault) : null;
+		if (!secret || !secret.pinSalt || !secret.pinVault) return !!secret;   // no PIN set: nothing to unlock
+		const pk = await this.#pinKeyFrom(pin, secret.pinSalt);
+		if (!(await this.#openKey(pk, secret.pinVault))) return false;
+		this.#pinKey = pk;
+		this.#pinUntil = Date.now() + this.#PIN_UNLOCK_MS;
+		this.#note = await this.#getCurrentNote();
+		return true;
+	}
+
+	// Set, change or (with an empty newPin) remove the transaction PIN. oldPin is needed when one is set.
+	static async setTransactionPin(newPin, oldPin = "") {
+		newPin = newPin === undefined || newPin === null ? "" : String(newPin);
+		if (newPin && newPin.length < 6) { this.errorMessage("Use a PIN of at least 6 characters (letters make it much stronger)."); return false; }
+		const st = await this.isLoggedIn();
+		if (!st.loggedIn) { this.errorMessage("Log in a note first."); return false; }
+		// the current PIN is always required, even while transactions are unlocked
+		if (st.pinSet && !(await this.unlockTransactions(oldPin))) { this.errorMessage("The current PIN is wrong."); return false; }
+		const note = await this.#getCurrentNote();
+		if (!note || !note.noteSecret) { this.errorMessage("Couldn't open the note to change its PIN."); return false; }
+		if (newPin) {
+			note.pinSalt = this.#b64(crypto.getRandomValues(new Uint8Array(16)));
+			this.#pinKey = await this.#pinKeyFrom(newPin, note.pinSalt);
+			this.#pinUntil = Date.now() + this.#PIN_UNLOCK_MS;
+		} else {
+			delete note.pinSalt;
+			this.lockTransactions();
+		}
+		delete note.__pinVault;
+		this.#note = note;
+		return !!(await this.setCurrentNote(note));
+	}
+
+	// Old name kept for the profile page: changeTransKey(currentKey, newKey).
+	static async changeTransKey(currentKey, newKey) { return this.setTransactionPin(newKey, currentKey); }
+
+	// Before signing: a PIN-protected note must be unlocked. Asks for the PIN once if needed.
+	static async #ensureUnlocked(note) {
+		if (!note || !note.__pinVault) return note;
+		if (!this.#pinUnlocked()) {
+			const pin = this.alertDetails ? await this.createPrompt("Enter your transaction PIN to continue", "") : "";
+			if (!pin || !(await this.unlockTransactions(pin))) { this.errorMessage("Wrong or missing transaction PIN."); return null; }
+		}
+		const full = await this.#getCurrentNote();
+		return full && full.noteSecret && full.noteAddress === note.noteAddress ? full : null;
+	}
+
+	// Password only in memory, for opening an uploaded note file and encrypting a download.
+	static async #askPassword(message, confirmIt = false) {
+		if (!this.alertDetails) return false;
+		const p = await this.createPrompt(message, "");
+		if (!p) return false;
+		if (confirmIt) {
+			const again = await this.createPrompt("Type the password again to confirm it", "");
+			if (again !== p) { this.errorMessage("The passwords didn't match."); return false; }
+		}
+		return p;
+	}
+
+	static async #getCurrentNote(){
 		this.funcUp[ this.funcUp.length] = "getCurrentNote";
 		let funcUp = this.funcUp[ this.funcUp.length];
 		this.funcUp[ this.funcUp.length] = "getCurrentNote";
-		try {		
-			if( ! this.#password ){
-				this.#password = await this.#getPassword();
-			}
-			
-			let currentNote = false, note_data, decrypted, key;
-			
-			if( ( ! this.s.currentNote || ! this.isJsonable( this.s.currentNote ) ) ) {
-				//console.log("chrome.storage", "current note");
-				if( chrome && chrome.storage ){
-					currentNote 	= await chrome.storage.session.get("currentNote");
-					
-					if( currentNote.currentNote && this.isJsonable( currentNote.currentNote ) ){
-						//console.log( "returning", this.#password );
-						currentNote 		= JSON.parse( currentNote.currentNote );
-					} else {
-						return false;
-					}
-				}
-				 
+		try {
+			const rec = await this.#storedRecord();
+			if( ! rec ) return false;
+			let currentNote;
+			if( rec.vault ){
+				const key = await this.#vaultKeyGet();
+				if( ! key ) return false;                       // logged out on this device
+				currentNote = await this.#unpackNote( rec, key );
+				if( ! currentNote ) return false;
 			} else {
-				currentNote 	= JSON.parse( this.s.currentNote );
+				// stored by an older version: fields encrypted with the password. Opened once with the password
+				// given at login, then stored again in the new format.
+				if( ! this.#password ) return false;
+				currentNote = await this.#legacyOpenNote( rec, this.#password );
+				if( ! currentNote || ! currentNote.noteAddress ) return false;
+				this.#note = JSON.parse( JSON.stringify( currentNote ));
+				await this.setCurrentNote( currentNote );
 			}
-			
-			if( ! this.#password ){
-				return false;
-			}
-			
-			//////alert("checks 2");
-			
-			let persistentNote = await this.resolvePersistentData( "currentNote", "userNotes", false );
-			
-			if( this.isJsonable( persistentNote ) )
-				persistentNote = JSON.parse( persistentNote );
-			
-			
-			if( currentNote.transTime < persistentNote.transTime && currentNote.noteAddress == persistentNote.noteAddress )
-				currentNote 		= JSON.parse( JSON.stringify( persistentNote ));
-
-			console.log("currentNote", currentNote );
-			
-			var string 		= 	this.#password;
-			let note 			= Object.assign( this.#note ?? {} );
-			this.#note 			= null;			
-			let pass 			= await this.hashed( string );
-			let testType 		= currentNote.noteType.slice( 0, currentNote.noteType.lastIndexOf("CRD"));
-											
 			this.blockID 		= currentNote.blockID;
-			let stored 			= await window.navigator.storage.getDirectory("scriptStorage", {create: true}).catch( error =>{this.errorMessage( error.toString() );  return false;}), file, text;
-			
 			if( funcUp == "exchangeCredits" || ! this.currentNote ){
-				
-				this.#currentNote 		= await this.getCurrentExchangeNote( currentNote.noteType );			
-				
+				this.#currentNote 		= await this.getCurrentExchangeNote( currentNote.noteType ).catch( () => null );
 				if( ! this.#currentNote ){
-					//////alert("checks 2");
 					let block 			= await this.getTransBlock(1, {blockID: currentNote.blockID});
-					
-					if( ! block.length ){
-						this.errorMessage("this note does note seem to be valid: " + currentNote.noteAddress + " Can't get current Note ");
-						return false;					
-					}
-					
-					
-					try {
-						if( ! this.#currentNote )
-							this.#currentNote 		= JSON.parse( JSON.stringify( block[0].exchangeNote ));
-					} catch(e){
-						console.error(e);
-						this.errorMessage(" Can't get current note from current note's block: " + currentNote.noteAddress );
-						return false;
-					}
+					if( block.length && block[0].exchangeNote ) this.#currentNote = JSON.parse( JSON.stringify( block[0].exchangeNote ));
 				}
-			}
-			else {
+			} else {
 				this.#currentNote = JSON.parse( JSON.stringify( this.currentNote ));
 				delete this.currentNote;
 			}
-			
-			//this shows that the keys weren't encrypted...a bad practice though because it exposes the privatekeys in the note.
-			if( typeof currentNote.profitKeys == 'object' && typeof currentNote.noteBudgets == 'object' && typeof currentNote.noteProducts == 'object' && typeof currentNote.noteSubs == 'object' && typeof currentNote.agreements == 'object' ) {
-				
-				let realNote 	= JSON.parse( JSON.stringify( note ));
-				this.#note 		= null;
-				delete realNote.noteSign;
-				delete realNote.noteHash;
-				delete realNote.transHash;
-				
-				var string 		= JSON.stringify( realNote );
-				this.#noteHASH 	= await this.hashed( string );
-				this.#note = JSON.parse( JSON.stringify( currentNote ));
-				return currentNote;
-			}
-			
+			const realNote = JSON.parse( JSON.stringify( currentNote ));
+			delete realNote.noteHash; delete realNote.transHash; delete realNote.noteSign; delete realNote.__pinVault;
+			this.#noteHASH	= await this.hashed( JSON.stringify( realNote ) );
+			this.#note = JSON.parse( JSON.stringify( currentNote ));
+			return this.#note;
+		} catch(e){
+			this.errorMessage(e.toString());
+			console.error(e);
+			return false;
+		}
+	}
+
+	// Notes stored before 2.1.0 kept some fields encrypted with the password (some in separate files).
+	static async #legacyOpenNote( currentNote, password ){
+		try {
+			currentNote 	= JSON.parse( JSON.stringify( currentNote ));
+			let note_data, decrypted, key, file, text;
+			let pass 		= await this.hashed( password );
+			let stored 		= await window.navigator.storage.getDirectory("scriptStorage", {create: true}).catch( () => false );
 			for( key in currentNote ){
 				note_data = currentNote[ key ];
 				
@@ -5983,22 +6299,18 @@ WITH CHECK (
 			}
 			//console.log( "CURRENT NOTE GOTTEN: " + JSON.stringify( currentNote ), "TYPEOF: " + typeof currentNote );
 			
-			delete currentNote.noteHash;
-			delete currentNote.transHash;
-			delete currentNote.noteSign;
-			var string = JSON.stringify( currentNote );
-			this.#note 		= null;
-			this.#noteHASH	= await this.hashed( string );
-			this.#note = JSON.parse( JSON.stringify( currentNote ));
-			return this.#note;
+			// decrypt() hands back its input when the password is wrong, so check the secret really opened:
+			// it must be a key, and its public key must be the note's address
+			const sec = currentNote.noteSecret;
+			if( typeof sec != "string" || ! ( this.#isRSAPrivate( sec ) || this.#isECDSAKey( sec ) ) ) return null;
+			if( currentNote.noteAddress && ( await this.#publicKeyOf( sec ).catch( () => null ) ) !== currentNote.noteAddress ) return null;
+			return currentNote;
 		} catch(e){
-			this.errorMessage(e.toString());
 			console.error(e);
-			return false;
+			return null;
 		}
 	}
 
-	// ── Key helpers ────────────────────────────────────────────────
 	static #isECDSAKey(k)   { return typeof k === "string" && k.length === 192; }
 	static #isRSAPrivate(k) { return typeof k === "string" && k.length === 772; }
 
@@ -6171,9 +6483,9 @@ WITH CHECK (
 			this.binary = note;
 		}
 		
-		console.log( "password before password: " + password );
-		
-		this.#password = await this.#getPassword( password );		
+		// the password is only needed to open an uploaded note file; it's kept in memory, never stored
+		if( password ) this.#password = await this.#getPassword( password );
+		else if( note && ! ( await this.isLoggedIn() ).loggedIn ) this.#password = await this.#getPassword();		
 				
 		
 		//console.log("uploaded note: " + note);
@@ -6386,13 +6698,7 @@ WITH CHECK (
 							this.#password 	= await this.#getPassword();						
 						
 						this.noteAddress = this.#note.noteAddress;
-						this.s[ CryptoJS.MD5( this.#note.noteSecret ).toString( CryptoJS.enc.Base64 ) ] = this.#password;
-											
-						//creating a whole lot of the password variable.
-						let x;
-						for( x = 0; x < 10; x++ ){
-							this.s[ await this.generateKey(25) ] = await this.generateKey(25);
-						}
+						// (the password used to be copied into sessionStorage here, keyed by a hash of noteSecret)
 						
 						//assign the appropraite ranking for the user for logging in his note.
 						this.scriptbillAssignRanks();
@@ -6496,13 +6802,11 @@ WITH CHECK (
 			else if( ! note && ! this.s.currentNote ){
 				this.errorMessage("No Note Data was found while initializing Scriptbills");
 				return false;
-			}else if( this.isJsonable( this.s.currentNote ) ){			
-				
-				if( this.#password || password ) {
-					if( ! this.#password && await this.l)
-						this.#password = password;
-					
+			}else if( this.isJsonable( this.s.currentNote ) ){
+				// already logged in on this device: the session key opens it, no password needed
+				if( ( await this.isLoggedIn() ).loggedIn || this.#password ) {
 					this.#note = await this.#getCurrentNote();
+					if( ! this.#note ) return false;
 					this.walletID = this.#note.walletID;
 					this.noteAddress = this.#note.noteAddress;
 					let encryptP, hashedP;
@@ -7675,189 +7979,56 @@ WITH CHECK (
 	
 	
 	
+	// Stores the logged-in note for the active user, encrypted with the session key (NOTE VAULT). Creates the
+	// key when there isn't one, or when a different note is set for this user; nothing else changes it.
 	static async setCurrentNote( note = {} ){
-		////console.log(" setCurrentNote running " + this.funcUp[ this.funcUp.length][ this.funcUp[ this.funcUp.length].length] );
 		this.funcUp[ this.funcUp.length] = "setCurrentNote";
-		note 		= Object.assign( this.#note ?? note );
 		try {
-			if( ( ! note || ! note.noteAddress ) && this.#note )
-				note = JSON.parse( JSON.stringify( this.#note ));
-			
-			if( ! this.#password ){
-				this.#password = await this.#getPassword( "", note );
+			note = note && note.noteAddress ? note : this.#note;
+			if( ! note || ! note.noteAddress ) return false;
+			this.#takeSetPass();
+			note = JSON.parse( JSON.stringify( note ));
+			const user = this.#activeUser();
+			let key = await this.#vaultKeyGet( user );
+			const prev = key ? await this.#storedRecord() : null;
+			// PIN-protected and locked: keep the wrapped signing data that's already stored
+			if( note.pinSalt && ! this.#pinKey && ! note.__pinVault && prev && prev.vault && prev.noteAddress === note.noteAddress ){
+				const sec = await this.#openKey( key, prev.vault );
+				if( sec && sec.pinVault ) note.__pinVault = sec.pinVault;
 			}
-			
-			if( (this.set_pass || this.#set_pass ) ){//required in order not to confuse the real note'this.s password from dynamic passwords.
-				this.#password = await this.#generatePassword( this.set_pass ? this.set_pass : this.#set_pass );
-				if( this.set_pass ){
-					this.#set_pass = this.set_pass;
-					delete this.set_pass;
-				}			
+			if( ! key || ( prev && prev.noteAddress && prev.noteAddress !== note.noteAddress ) ) key = await this.#vaultKeyCreate( user );
+			const record = await this.#packNote( note, key );
+			const text = JSON.stringify( record );
+			await this.savePersistently( record, "userNotes", this.#persistHandle( user ) );
+			try { this.s.currentNote = text; }
+			catch( e ){ console.error( e ); }
+			// encrypted copy (no key) so a new tab can show the note at once; the key stays in IndexedDB
+			try { this.l[ this.#persistHandle( user ) ] = text; } catch(_) {}
+			if( typeof chrome != "undefined" && chrome && chrome.storage && chrome.storage.session ){
+				try { await chrome.storage.session.set({ currentNote: text }); } catch(_) {}
 			}
-			//console.log( "Checking notes " + ( ! this.#note || ! this.#password ) );
-			if( ! note || ! this.#password ) return false;
-			
-			//console.log("SET CURRENT NOTE PASSWORD: " + this.#password );
-			
-			var string 	=  this.#password;
-			let currentNote = {};
-			
-			let pass 		= await this.hashed( string );
-			let stored 		= await window.navigator.storage.getDirectory("scriptStorage", {create: true}).catch( error =>{this.errorMessage( error.toString() );  return false;});
-			
-			//console.log( "pass: " + pass );
-			//console.log( "note data: " + JSON.stringify( this.#note ) );
-			//await this.createAlert("Before Note");
-			
-			let key, note_data, data;
-			
-			for( key in note ){		
-							
-				note_data = note[ key ];
-				if( typeof note_data == "string" )
-					data 					= await this.encrypt( note_data, pass );
-				
-				else 
-					data 					= await this.encrypt( JSON.stringify( note_data ), pass );
-				console.log("data: ", data );
-				if( key == 'noteSecret' ){
-					currentNote.noteSecret = data;
-					//currentNote.noteSecret = await this.encrypt( note_data, pass );
-				} 
-				else if( key == 'budgetID' && note_data && typeof note_data == "string" ){
-					var id = await this.generateKey(10);
-					await this.setPrivateKey( note_data, id );					
-					if( ! this.saveOnNote ){
-						console.log("budget ID set: ");
-						currentNote.budgetID 	= await this.getPublicKey(id);
-						let file 				= await stored.getFileHandle( currentNote.budgetID.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-					} else {
-						currentNote.budgetID = data;
-					}
-				}
-				else if( key == 'blockKey' ) {
-					currentNote.blockKey = data;
-				}
-				else if( key == 'profitKeys' ) {
-					
-					if( ! this.saveOnNote ){
-						let profitKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( profitKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.profitKeys = profitKey;
-					} else {
-						currentNote.profitKeys = data;
-					}
-				}
-				else if( key == 'noteProducts' ){
-					if( ! this.saveOnNote ){
-						let productKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( productKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.noteProducts = productKey;
-					} else {
-						currentNote.noteProducts = data;
-					}
-									
-				}
-				else if( key == 'noteBudgets' ){
-					if( ! this.saveOnNote ){
-						let budgetKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( budgetKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.noteBudgets = budgetKey;
-					} else {
-						currentNote.noteBudgets = data;
-					}
-					
-				}
-				else if( key == 'agreements' ){
-					if( ! this.saveOnNote ){
-						let agreementKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( agreementKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.agreements = agreementKey;
-					} else {
-						currentNote.agreements = data;
-					}
-					
-				}
-				else if( key == 'noteSubs' ){
-					if( ! this.saveOnNote ){
-						let subsKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( subsKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.noteSubs 	= subsKey;
-					} else {
-						currentNote.noteSubs = data;
-					}
-					
-				}else if( key == 'unfulfilled' ){
-					if( ! this.saveOnNote ){
-						let subsKey 			= await this.generateKey(20);
-						let file 				= await stored.getFileHandle( subsKey.replaceAll(/[^a-zA-Z0-9]/g, "_"), {create: true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
-						let write 				= await file.createWritable();
-						await write.write( data );
-						await write.close();
-						currentNote.unfulfilled 	= subsKey;
-					} else {
-						currentNote.unfulfilled = data;
-					}
-					
-				}
-				else {
-					currentNote[key] = note_data;
-				}
+			// snapshot after each block, used to roll back if a block is rejected
+			if( record.blockID ){
+				await this.savePersistently( record, record.noteAddress, record.blockID.replaceAll(/[^A-Za-z0-9]/g, "_" ) + "_note" );
 			}
-			try{
-				await this.savePersistently(currentNote, "userNotes", "currentNote");
-				this.s.currentNote = JSON.stringify( currentNote );
-				
-				if( typeof chrome != "undefined" && chrome.storage ){
-					chrome.storage.session.set({currentNote: JSON.stringify( currentNote )});
-				}
-				
-				if( currentNote.blockID ){
-					await this.savePersistently( currentNote, currentNote.noteAddress, currentNote.blockID.replaceAll(/[^A-Za-z0-9]/g, "_" ) + "_note" );
-				}
-			} catch(e){
-				let user_pass = this.s.user_pass;
-				this.s.clear();
-				this.s.currentNote = JSON.stringify( currentNote );
-				this.s.user_pass = user_pass;
-				console.error(e);
-			}
-			
-			if( typeof chrome != "undefined" && chrome.runtime && Object.hasOwn("onMessage")){
-				chrome.runtime.sendMessage({setCurrentNote: currentNote});
-			}
-			//console.log( "CURRENT NOTE SET: " + JSON.stringify( currentNote ), "TYPEOF: " + typeof currentNote );
-			//await this.createAlert("Check current note ");
+			delete note.__pinVault;
 			this.#note = note;
-			return currentNote;
+			return record;
 		} catch(e){
 			console.error(e);
 			this.errorMessage(e.toString());
-			this.#note = note;
 			return false;
 		}
 	}
-	
 
-	
+	// The frontend hands over a split note's password through the public set_pass; move it into the private field.
+	static #takeSetPass(){
+		if( this.set_pass ){
+			this.#set_pass = this.set_pass;
+			delete this.set_pass;
+		}
+	}
+
 	static async loadBusinesses(){
 		
 		if( ! this.#note ){
@@ -8071,60 +8242,6 @@ WITH CHECK (
 		
 	}	
 	
-	
-	static async changeTransKey( currrentKey, newKey ){
-		
-		this.s 		= await this.s;
-		try {
-			if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote )) {
-				this.#note 			= await this.#getCurrentNote();
-			}
-			else if( ! this.#note && this.noteAddress ){
-
-				this.#note 			= await this.#getNote();
-			}
-			
-			if( ! this.#note ) return false;
-			
-			currentKey 			=  currentKey.toString();
-			let x, key, transKey = this.#note.transKey, tran1, tran2;
-			
-			for( x = 0; x < currentKey.length; x++ ){
-				key 			= currentKey[x];
-				tran1 			= transKey.slice( 0, key );
-				tran2 			= transKey( key, transKey.length );
-				transKey 		= tran2 + tran1;
-			}
-			
-			var string 		= transKey;
-			let noteSecret 		= await this.decrypt( this.#note.noteSecret, await this.hashed( string ) );
-			
-			if( typeof noteSecret == 'string' ){
-				newKey 			= newKey.toString();
-				for( x = 0; x < newKey.length; x++ ){
-					key 			= newKey[x];
-					tran1 			= transKey.slice( 0, key );
-					tran2 			= transKey( key, transKey.length );
-					transKey 		= tran2 + tran1;
-				}
-				
-				var string 			= transKey;
-				this.noteSecret 	= await this.encrypt( noteSecret, await this.hashed( string ) );
-				let details 		= JSON.parse( JSON.stringify( this.defaultBlock ));
-				details.transValue 	= 0;
-				details.transType 		= "UPDATE";
-				await this.generateScriptbillTransactionBlock( details, this.#note );
-				return true;
-			}
-			else {
-				return false;
-			}
-		} catch(e){
-			console.error(e);
-			this.errorMessage(e.toString());
-			return false;
-		}
-	}
 	
 	static async setOfferAnswer(block){
 		if (block && block.data && block.data.answer) {
@@ -8886,10 +9003,6 @@ WITH CHECK (
 		
 		//set up the database here
 		if( ! this.l.personal ){
-			if( ! this.#password ) {
-				this.#password = await this.#getPassword();
-			}
-
 			if( ! this.walletID ){
 				this.walletID = await this.generateKey(20);
 			}
@@ -9057,7 +9170,7 @@ WITH CHECK (
 				this.publicKey = {};
 			
 			if( this.#privateKeys && this.#privateKeys[id]){	
-				console.log('private key log: ', typeof this.#privateKeys[id], this.#privateKeys[id]);		
+				// (removed: this logged the private key to the console, where any page script or extension can read it)
 				if( ! isSign )
 					this.publicKey[id] 	= this.#privateKeys[id].slice( 343, 514 );
 				
@@ -9149,14 +9262,12 @@ WITH CHECK (
 			//console.log( message );
 		} catch(e){
 			let currentNote = this.s.currentNote;
-			let pass 		= this.s.user_pass;
 			let upload 		= this.s.uploaded;
 			//////alert("checking session");
 			this.s.clear();
 			//this.errorMessage(e.toString());
 			console.error(e);
 			this.s.currentNote = currentNote;
-			this.s.user_pass 	= pass;
 			this.s.uploaded 	= upload;
 		}
 	}
@@ -13152,15 +13263,12 @@ static Base64 = {
 
 	// true if a deposit against this withdrawal was confirmed before t, null if unknown.
 	static async #withdrawConfirmed(wd, t = Infinity) {
-		const deps = await this.#blockRows({ transType: "DEPOSIT", referenceID: wd.blockID }, "raw");
-		if (!deps) return null;
-		for (const d of deps.map((r) => r && r.raw)) {
-			if (!d || this.#n(d.transTime) >= t) continue;
-			const st = await this.#depositStatus(d, t);
-			if (st === null) return null;
-			if (st === "confirmed") return true;
+		if (wd.referenceID) {                    // a WITHDRAW that joined someone's DEPOSIT
+			const init = await this.#dealInitiatorOf(wd);
+			return init ? await this.#pairConfirmed(init, wd, t) : false;
 		}
-		return false;
+		const c = await this.#dealConfirmed(wd, t);
+		return c === null ? null : c > 1e-9;
 	}
 
 	// Why this block can't be cancelled at time t, or null if it can.
@@ -13169,7 +13277,10 @@ static Base64 = {
 		if (this.#valueEffect(target) >= 0 || !target.blockRef || !target.signRef) return "only a transaction that debited its note can be cancelled";
 		const exp = this.#agreementExpiry(target);
 		if (exp > 0 && t >= exp) return "the agreement has expired; it's refunded with an AGREESEND instead";
-		const acted = await this.#agreementActed(target, t);
+		// a 2.1.0 WITHDRAW is a deal: its pairs are confirmed one by one, so a request on one pair doesn't stop
+		// the rest being cancelled (T9). What's confirmed is kept out of the CANCEL by #debitDue.
+		const isDeal = target.transType === "WITHDRAW" && this.#isV21(target);
+		const acted = isDeal ? false : await this.#agreementActed(target, t);
 		if (acted === null) return "can't check the agreement right now";
 		if (acted) return "the agreement already has an AGREEMENTREQUEST or AGREEMENTSIGN, so it can't be cancelled";
 		const rel = await this.#blockRows({ referenceID: target.blockID }, "raw");
@@ -13179,7 +13290,11 @@ static Base64 = {
 		if (others.some((x) => x.transType === "CANCEL")) return "it was already cancelled";
 		if (others.some((x) => x.refundID)) return "it was already refunded";
 		if (others.some((x) => x.transType !== "CANCELLED" && this.#PAIRS[x.transType])) return "it was already received";
-		if (target.transType === "WITHDRAW") {
+		if (isDeal) {
+			const left = await this.#debitDue(target, t);
+			if (left === null) return "can't check the withdrawal's deposits right now";
+			if (!(left > 1e-9)) return "deposits already confirmed all of this withdrawal";
+		} else if (target.transType === "WITHDRAW") {
 			const c = await this.#withdrawConfirmed(target, t);
 			if (c === null) return "can't check the withdrawal's deposits right now";
 			if (c) return "a deposit against this withdrawal was already confirmed";
@@ -13198,13 +13313,14 @@ static Base64 = {
 		if (response.refundID !== await this.#refundIDFor(target)) return "wrong refundID";
 		if (response.refundTo !== target.chainTag) return "refundTo must be the note that made the original payment";
 		if (response.noteType !== target.noteType) return "a refund must be published from a note of the same credit type";
-		const acted = await this.#agreementActed(target, t);
+		const isDeal = target.transType === "WITHDRAW" && this.#isV21(target);
+		const acted = isDeal ? false : await this.#agreementActed(target, t);
 		if (acted === null) return "can't check the agreement right now";
 		if (acted) return "the agreement had an AGREEMENTREQUEST or AGREEMENTSIGN, so it isn't refunded";
 		const cancelled = await this.#cancelOf(target.blockID);
 		if (cancelled === undefined) return "can't check the agreement right now";
 		if (cancelled) return "that transaction was cancelled";
-		if (target.transType === "WITHDRAW") {
+		if (target.transType === "WITHDRAW" && !isDeal) {
 			const c = await this.#withdrawConfirmed(target, t);
 			if (c === null) return "can't check the withdrawal's deposits right now";
 			if (c) return "a deposit against this withdrawal was confirmed, so it isn't refunded";
@@ -13215,7 +13331,9 @@ static Base64 = {
 		const holder = await this.#fundsHolder(target, t);
 		if (holder === null) return "this transaction can't be refunded automatically";
 		if ((response.refundPayer || "") !== holder) return "refundPayer should be " + (holder || "empty: nobody received it");
-		const due = this.#cancelValue(target);
+		const due = await this.#debitDue(target, t);
+		if (due === null) return this.#PENDING + "can't work out the refund right now";
+		if (isDeal && !(due > 1e-9)) return "deposits confirmed all of this withdrawal, so nothing is refunded";
 		if (Math.abs(this.#n(response.transValue) - due) > 1e-9) return "the refund should be " + due;
 		return null;
 	}
@@ -13386,32 +13504,12 @@ static Base64 = {
 		return this.#liveBefore(rows, t).length > 0;
 	}
 
-	// "confirmed" | "pending" | "void", or null when it can't be checked right now.
+	// "confirmed" | "pending", or null when it can't be checked right now. (A deposit is confirmed when none
+	// of its credit is still locked; see #depositLocked and the deal rules, T9.)
 	static async #depositStatus(d, t = Infinity) {
-		if (!d || d.transType !== "DEPOSIT" || d.billed !== true || this.isRejectedBlock(d.blockID)) return "void";
-		if (!d.referenceID) return "confirmed";   // deposit-server path: confirmed by the exchange market when billed
-		const dc = await this.#cancelOf(d.blockID, t);
-		if (dc === undefined) return null;
-		if (dc) return "void";
-		const wd = (await this.getTransBlock(1, { blockID: d.referenceID }))[0];
-		if (!wd || wd.blockID !== d.referenceID || wd.transType !== "WITHDRAW" || this.isRejectedBlock(wd.blockID)) return "void";
-		const wc = await this.#cancelOf(wd.blockID, t);
-		if (wc === undefined) return null;
-		if (wc) return "void";
-		const agreeID = d.agreement && d.agreement.agreeID;
-		const parties = new Set([d.chainTag, wd.chainTag].filter(Boolean));
-		const reqs = await this.#blockRows({ transType: "AGREEMENTREQUEST", referenceID: d.blockID }, "raw");
-		if (!reqs) return null;
-		for (const r of reqs.map((x) => x && x.raw)) {
-			if (!r || this.isRejectedBlock(r.blockID) || this.#n(r.transTime) >= t) continue;
-			if (!parties.has(r.chainTag) || (agreeID && r.referenceKey !== agreeID)) continue;
-			const signs = await this.#blockRows({ transType: "AGREEMENTSIGN", referenceID: r.blockID }, "raw");
-			if (!signs) return null;
-			const signed = signs.map((x) => x && x.raw).some((g) => g && !this.isRejectedBlock(g.blockID)
-				&& this.#n(g.transTime) < t && parties.has(g.chainTag) && g.chainTag !== r.chainTag);
-			if (signed) return "confirmed";
-		}
-		return "pending";
+		const locked = await this.#depositLocked(d, t);
+		if (locked === null) return null;
+		return locked > 1e-9 ? "pending" : "confirmed";
 	}
 
 	// How much more a withdrawal can take, counting the billed deposits that still stand against it.
@@ -13436,9 +13534,9 @@ static Base64 = {
 		let locked = 0;
 		for (const d of rows.map((r) => r && r.raw)) {
 			if (!d || d.billed !== true || this.isRejectedBlock(d.blockID) || this.#n(d.transTime) >= t) continue;
-			const st = await this.#depositStatus(d, t);
-			if (st === null) return "can't check this note's deposits right now";
-			if (st !== "confirmed") locked += this.#n(d.transValue);
+			const l = await this.#depositLocked(d, t);
+			if (l === null) return "can't check this note's deposits right now";
+			locked += l;
 		}
 		if (!locked) return null;
 		const spendable = this.#n(response.noteValue) + this.#n(response.creditDraw) - locked;
@@ -13500,13 +13598,9 @@ static Base64 = {
 		}
 
 		// ── 6. The block before `response` must have had the agreement ──
-		const before = (await this.getTransBlock(1, {
-			nextBlockID: await this.hashed(
-				response.blockID,
-				response.lastSalt,
-				response.lastFormular,
-			),
-		})).pop();
+		// T7: look the parent up the way every other check does. The legacy hashed() lookup never finds
+		// the parent of a hashScheme 2 block, so every new AGREEMENTRECIEVE was rejected.
+		const before = (await this.#findParentBlock(response)).parent;
 
 		if (!before || !before.agreements ||
 			!Object.keys(before.agreements).length) {
@@ -14339,7 +14433,7 @@ static Base64 = {
 		if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.session) {
 			await chrome.storage.session.set({ currentNote: snapshot });
 		}
-		await this.savePersistently(JSON.parse(snapshot), "userNotes", "currentNote");
+		await this.savePersistently(JSON.parse(snapshot), "userNotes", this.#persistHandle());
 		this.l[noteAddress + "_current_block"] = JSON.stringify(prev);
 		this.#note = await this.#getCurrentNote();
 		return true;
@@ -14530,6 +14624,16 @@ static Base64 = {
 		const reason  = typeof resp === "string" && resp ? resp : "Block rejected";
 		const report  = { blockID, reason, restoredNote: false, local: false, remote: [] };
 
+		// A check that couldn't run (offline, server unreachable) is not evidence of fraud (N11, N12).
+		// Nothing is deleted, marked or broadcast; verifyData leaves the verdict open so it's checked again.
+		if (this.#isPendingReason(reason)) {
+			this.#pendingIDs.add(blockID);
+			console.warn("Verification pending for " + blockID + ": " + reason);
+			report.pending = true;
+			if (this.s.processingID) this.s.processingID = this.s.processingID.split(",").filter((id) => id !== blockID).join(",");
+			return report;
+		}
+
 		try {
 			if (!this.#note && this.s.currentNote) this.#note = await this.#getCurrentNote();
 			const isOwn   = !!(this.#note && this.#note.blockID === blockID);
@@ -14557,6 +14661,8 @@ static Base64 = {
 			try { stored = (await this.getTransBlock(1, { blockID }))[0]; } catch (_) {}
 			const validWitnesses = await this.#mergeWitnesses(response, response.witnesses, stored && stored.witnesses);
 			report.shielded = validWitnesses.length >= this.#WITNESS_QUORUM;
+			// Deleted locally and on every backend server. If the block was honest, the nodes and witnesses
+			// that hold copies reshare it to the network.
 			report.remote = report.shielded ? [] : await this.#deleteBlockRemotely(response, clients);
 
 			if (firstTime) {
@@ -14680,7 +14786,13 @@ static Base64 = {
 
 	static async #verifySettlement(response) {
 		if (!response.chainTag) return null;     // legacy block
-		const { billed, settled } = await this.#depositsForChain(response.chainTag, this.#n(response.transTime));
+		// N15: transTime is set by the client, so a backdated block could dodge deposits billed "after" it.
+		// When the server already holds the block, its own created_at (stamped server-side) is used instead,
+		// less the allowed clock skew.
+		let cutoff = this.#n(response.transTime);
+		const stored = await this.#storedCreatedAt(response.blockID);
+		if (stored !== null) cutoff = Math.max(cutoff, stored - this.#CLOCK_SKEW_MS);
+		const { billed, settled } = await this.#depositsForChain(response.chainTag, cutoff);
 		const mine = new Set(response.settles || []);
 		const open = billed.filter((d) => !settled.has(d.blockID) && !mine.has(d.blockID));
 		return open.length ? "unsettled deposits against this note's withdrawals: " + open.map((d) => d.blockID).join(", ") : null;
@@ -14688,6 +14800,8 @@ static Base64 = {
 
 	static async #verifyDepositClaim(response) {
 		if (response.transType !== "DEPOSIT" || response.billed !== true) return null;
+		// 2.1.0 deals (initiator / joiner, T9) are checked by #verifyDepositGroup; only instance deposits stay here
+		if (this.#isV21(response) && !this.#isInstanceDeposit(response)) return null;
 		const v = this.#n(response.transValue);
 
 		if (response.referenceID) {
@@ -14721,11 +14835,12 @@ static Base64 = {
 			if (data && data.length) return "that deposit instance was already used";
 		}
 
-		if (navigator.onLine) {
-			const url = String(a.depositServer).replace(/\/+$/, "") + "/" + encodeURIComponent(a.depositInstanceKey);
-			const res = await fetch(url).then((r) => r.json()).catch(() => null);
-			if (!res || !res.data || res.data.transaction_status !== "success") return "the deposit was not confirmed by the exchange market";
-		}
+		// N11: offline the confirmation can't be fetched, so the answer is "pending", not a pass
+		if (!navigator.onLine) return this.#PENDING + "offline: can't confirm this deposit with the exchange market";
+		const url = String(a.depositServer).replace(/\/+$/, "") + "/" + encodeURIComponent(a.depositInstanceKey);
+		const res = await fetch(url).then((r) => r.json()).catch(() => undefined);
+		if (res === undefined) return this.#PENDING + "can't reach the deposit server right now";
+		if (!res || !res.data || res.data.transaction_status !== "success") return "the deposit was not confirmed by the exchange market";
 		return null;
 	}
 
@@ -14908,12 +15023,15 @@ static Base64 = {
 
 		// public market notes may move only by the amount paid
 		const moved = async (field, column, prevColumn) => {
-			const now = response[field];
+			// 2.1.0 blocks: compare the signed marketState figures (X2, N9)
+			const which = field === "productNote" ? "pr" : "ex";
+			const now = this.#isV21(response) ? this.#signedMarket(response, which) : response[field];
 			if (!now || !now.exchangeID || !response[prevColumn]) return null;
 			const prev = await one({ [column]: response[prevColumn] });
-			if (!prev || !prev[field] || prev[field].exchangeID !== now.exchangeID) return null;   // can't judge
+			const before = this.#signedMarket(prev, which);
+			if (!prev || !before || before.exchangeID !== now.exchangeID) return null;   // can't judge
 			const paid = ["CREATEPRODUCT", "UPDATEPRODUCT"].includes(type) ? 0 : response.itemOf ? -n(response.transValue) : n(response.transValue);
-			if (Math.abs(n(now.exchangeValue) - n(prev[field].exchangeValue) - paid) > EPS)
+			if (Math.abs(n(now.exchangeValue) - n(before.exchangeValue) - paid) > EPS)
 				return field + " moved by a different amount than was paid";
 			return null;
 		};
@@ -14968,6 +15086,7 @@ static Base64 = {
 		// ── only some types may skip the debit (N3) ──
 		if (response.billed === false) {
 			if (!this.#UNBILLED_OK.has(type) && !(type === "SEND" && response.forwardOf)) return type + " can't be marked billed:false";
+			if (type === "WITHDRAW" && this.#isV21(response)) return "a WITHDRAW is debited when it's made, so it can't be billed:false";
 			if (type === "EXCHANGE" && response.exchangeSide !== "buy") return "only the buy side of an exchange can be billed:false";
 		}
 
@@ -15025,6 +15144,12 @@ static Base64 = {
 			// the receiving note must hold the same credit as the sender (N5)
 			if (type === "RECIEVE" && (sender.forwardOf ? sender.forwardCredit : sender.noteType) !== response.noteType) return "the receiving note's credit type doesn't match the sender's";
 			if (type === "RECIEVE" && sender.refundID && sender.refundTo !== response.chainTag) return "only the note that made the original payment can collect its refund";
+			// T4: loan interest is sealed to the exchange market, whose key is public, so anyone could open it.
+			// Only the market's own public note may receive it.
+			if (type === "RECIEVE" && sender.transType === "INTERESTPAY" && this.#isV21(response)) {
+				const mk = sender.exchangeNote && sender.exchangeNote.exchangeKey;
+				if (!mk || response.chainTag !== await this.#chainTag(mk)) return "only the exchange market's own note can receive loan interest";
+			}
 			if (type === "INVESTRECIEVE" && (sender.chainTag !== response.chainTag || sender.budgetID !== response.budgetID)) return "only the business note that made the INVEST can receive it";
 			if (this.isRejectedBlock(sender.blockID)) return "the sending block was rejected";
 			if (rule.senderOk && !rule.senderOk(sender)) return "that sending block can't be received this way";
@@ -15090,8 +15215,14 @@ static Base64 = {
 			if (target.chainTag && target.chainTag !== response.chainTag) return "only the sending note can cancel";
 			const legacyCancel = !!response.refSign && response.hashScheme !== 2;
 			if (!legacyCancel && response.blockRef !== target.blockRef) return "a CANCEL keeps the blockRef of the transaction it cancels";
-			if (!(await this.Verify(legacyCancel ? response.refSign : response.signRef, target.blockRef, target.signRef))) return "CANCEL was not signed with the send's key";
-			const due = this.#cancelValue(target);
+			// A WITHDRAW that joined someone else's deal carries the deal's blockRef, whose key belongs to the
+			// initiator. Its own chain (same chainTag, which can't change) is the proof it may cancel (T9).
+			const dealJoiner = target.transType === "WITHDRAW" && !!target.referenceID && this.#isV21(target);
+			if (dealJoiner) {
+				if (!target.chainTag) return "only the sending note can cancel";
+			} else if (!(await this.Verify(legacyCancel ? response.refSign : response.signRef, target.blockRef, target.signRef))) return "CANCEL was not signed with the send's key";
+			const due = await this.#debitDue(target, this.#n(response.transTime));
+			if (due === null) return this.#PENDING + "can't work out what this CANCEL returns right now";
 			if (Math.abs(this.#n(response.transValue) - due) > 1e-9) return "CANCEL should return " + due + ", as the agreement says";
 		}
 		// expiry refunds: an AGREESEND with refundID, and the original sender collecting it
@@ -15279,13 +15410,20 @@ static Base64 = {
 			.find((x) => x && x.blockID !== response.blockID && !this.isRejectedBlock(x.blockID));
 		if (!prev) return null;
 
-		const expected = this.#n(prev[field].exchangeValue) - this.#n(response.transValue);
+		const which = field === "productNote" ? "pr" : "ex";
+		const before = this.#signedMarket(prev, which);
+		const after  = this.#isV21(response) ? this.#signedMarket(response, which) : this.#marketFigures(m);
+		if (!before || !after) return null;
+		const expected = this.#n(before.exchangeValue) - this.#n(response.transValue);
 		if (expected < -1e-9) return "payout exceeds the market balance";
-		if (Math.abs(expected - this.#n(m.exchangeValue)) > 1e-6) return "market balance after payout is wrong";
+		if (Math.abs(expected - this.#n(after.exchangeValue)) > 1e-6) return "market balance after payout is wrong";
 		return null;
 	}
 
 		
+
+	// T47: types that never got a handler. 2.1.0 blocks of these types are rejected.
+	static #UNSUPPORTED_TYPES = new Set(["GAS", "CONFIRM", "BARGAIN", "QUOTE", "APPEAL", "AGREEMENTUPDATE", "EMPLOY", "CLICKADVERT", "REMOVEPRODUCT", "PENDING"]);
 
 	// Types that may be billed:false. Everything else must debit the sender (N3).
 	static #UNBILLED_OK = new Set(["WITHDRAW", "DEPOSIT", "INVEST", "CANCELLED", "AGREESEND", "EXCHANGE"]);
@@ -15331,12 +15469,17 @@ static Base64 = {
 		return b.transType === "LOAN" || b.transType === "INTERESTPAY" || this.#n(b.creditDraw) > 0;
 	}
 
+	// Wallet-level loan chain. NOT wired into verification yet: no handler writes loanWallet / loanSeq /
+	// loanSign / walletLoan, so calling it now would reject every loan. Note-level limits are enforced by
+	// #verifyCreditLine. Wire this in once the handlers build the wallet chain (they need a wallet-level
+	// signing key shared by the wallet's notes).
 	static async #verifyLoanChain(response, fBlock) {
 		// a note that has joined a wallet can't switch wallets or quietly leave
 		if (fBlock && fBlock.loanWallet && response.loanWallet !== fBlock.loanWallet) return "loanWallet changed";
 		if (!this.#isLoanEvent(response)) return null;
 		if (!response.loanWallet) return "loan block has no loanWallet";
-		if (!(await this.Verify(response.loanSign, response.blockID, response.loanWallet))) return "loanSign does not verify";
+		// Verify(signature, key, text): the wallet key checks a signature over the blockID
+		if (!(await this.Verify(response.loanSign, response.loanWallet, response.blockID))) return "loanSign does not verify";
 
 		const z = { walletLoan: 0, walletBorrowed: 0, walletRepaid: 0, walletLate: 0, loanSeq: -1 };
 		let prev = z;
@@ -15419,35 +15562,18 @@ static Base64 = {
 		return null;
 	}
 
-	static async #verifyLoan(response, fBlock) {
-		if (response.transType !== "LOAN") return null;
-		const amount = this.#n(response.transValue);
-		if (!(amount > 0)) return "loan amount must be above zero";
-
-		// loanValue has to follow the chain, or a note could reset it and borrow again
-		const prevLoan = this.#n(fBlock.loanValue);
-		if (Math.abs(this.#n(response.loanValue) - (prevLoan + amount)) > 1e-9) return "loanValue does not follow the parent block";
-
-		// recompute the rank from verified figures and compare with the published one
-		const ranks = Object.values(this.#scriptbillRanks);
-		const expected = await this.#txRankCode({ noteType: response.noteType, noteValue: response.noteValue, loanValue: prevLoan, walletRank: "x" });
-		if (response.rankCode !== expected) return "rankCode does not match the note's balance";
-
-		// credit limit for that rank, minus what's already borrowed
-		const rank = ranks.find((r) => r.code === expected);
-		if (!rank || amount > this.#n(rank.credit_level) - prevLoan + 1e-9) return "loan exceeds the rank's credit level";
-		return null;
-	}
+	// (#verifyLoan was never called and disagreed with the handlers on rankCode. #verifyCreditLine replaces it.)
 
 	static async #verifyBusiness(response) {
 		if (typeof response.businessKey !== "string" || !response.businessSign) return "BUSINESS block is not signed by a Business Manager";
 		if (!(await this.Verify(response.businessSign, response.businessKey, response.blockID))) return "Business Manager signature does not verify";
 		const item = (await this.getTransBlock(1, { blockID: response.referenceID }))[0];
 		if (!item || !["ADDITEM", "UPDATEITEM"].includes(item.transType)) return "BUSINESS does not reference a budget item";
-		if (navigator.onLine) {
-			const v = await this.getData("businessID", response.businessKey, this.#default_scriptbill_server).catch(() => null);
-			if (!v || !v.verified) return "Business Manager is not registered";
-		}
+		// N11: offline the registry can't be read, so the answer is "pending", not a pass
+		if (!navigator.onLine) return this.#PENDING + "offline: can't check the Business Manager registry";
+		const v = await this.getData("businessID", response.businessKey, this.#default_scriptbill_server).catch(() => undefined);
+		if (v === undefined) return this.#PENDING + "can't reach the Business Manager registry right now";
+		if (!v || !v.verified) return "Business Manager is not registered";
 		return null;
 	}
 
@@ -15462,67 +15588,42 @@ static Base64 = {
 			if( this.executeStrictly  && this.note )
 				await this.sendData( response );
 			
-			let alreadyVerified = this.l.alreadyVerified;
-			
-			if( ! alreadyVerified || ! this.isJsonable( alreadyVerified ) )
-				alreadyVerified		= [];
-			
-			else
-				alreadyVerified 	= JSON.parse( alreadyVerified );
-			
-			
+			// The old localStorage "alreadyVerified" list is gone (N11). It marked a block as checked before any
+			// check ran, so a block whose first check failed without a stored verdict passed on the retry.
+			// verifyData's verdict store already remembers finished checks.
 			if( ! response && this.response && this.response.blockID )
 				response 		= JSON.parse( JSON.stringify( this.response ));
-			
-			if( alreadyVerified.includes( response.blockID ) ) return true;
-			
-			alreadyVerified.push( response.blockID );
-			
-			this.l.alreadyVerified 		= JSON.stringify( alreadyVerified );
-			
+			if( ! response || ! response.blockID ) return false;
+
+			// N8: a block that doesn't recompute its hashes (hashScheme 2) isn't bound to its signature.
+			// Only blocks the server stored before the legacy cut-off may still use the old scheme.
+			if (response.hashScheme !== 2) {
+				const legacyErr = await this.#legacySchemeError(response);
+				if (legacyErr) { await this.#rejectResponse(legacyErr, response); return false; }
+			}
+
 			// Decided only from the block itself (N2). The verifier's own mining/deposit flags don't count.
 			let isExchangeTrans 	= false;
 
-			response 			= await this.verifyExchangeBlock(response);
+			// Market notes: the old exBlockID/productBlockID re-ordering (verifyExchangeBlock / verifyProductBlock)
+			// rewrote stored blocks during verification and was switched off. Market state is now checked from the
+			// chain itself in #verifyMarketMoves (X2, N9).
 
-			if( response.productNote && response.productBlockID ){
-				response 		= await this.verifyProductBlock(response);
-			}
-			
 			var id 				= await this.generateKey(10);
-			if( ! isExchangeTrans && response.exchangeNote && response.exchangeNote.blockKey ){		
+			if( ! isExchangeTrans && response.exchangeNote && response.exchangeNote.blockKey ){
 				await this.setPrivateKey( response.exchangeNote.blockKey, id );
 				isExchangeTrans 	= await this.getPublicKey( id, true ) == response.blockKey;
 			}
-			
+
 			let fBlock = [];
 			const found = await this.#findParentBlock(response);
 			this.splitBlock = found.viaSplit ? found.parent : null;
 			if (found.parent) fBlock = [found.parent];
-			
-			if( response.defaultKey && navigator && navigator.onLine ){
-				//only run this test if the default server http server is live
-				let check 		= await this.getData("scriptbillPing", "TRUE", this.#default_scriptbill_server );
 
-				if( typeof check == "object" && check.isScriptbillServer ){
-					let defaultKey = await this.getData(["defaultKey", "noteAddress" ], [ "true", this.#note.noteAddress ], this.#default_scriptbill_server );
-				
-					if( defaultKey && typeof defaultKey == "string" ){
-						let id 		= await this.generateKey(10);
-						await this.setPrivateKey( this.#note.noteSecret, id );
-						defaultKey 	= this.#decrypt(defaultKey, id );
-						await this.setPrivateKey( defaultKey, id );
-						defaultKey 	= await this.getPublicKey(id);
-
-						if( defaultKey !== this.#odogwu ){
-							this.#odogwu = defaultKey;
-							this.errorMessage("You are runnning an adulterated version of Scriptbill, block from this server will be rejected by the network");
-							this.#rejectResponse("block came from an adulterated Scriptbill server");
-							return false;
-						}					
-					}
-				}							
-			}
+			// N13: the adulterated-server check is about this node's own server, not the block. It runs once per
+			// session, never overwrites the reference key, and while it fails nothing is verified (pending).
+			const serverErr = await this.#serverIntegrityError();
+			if (serverErr) { await this.#rejectResponse(serverErr, response); return false; }
 			
 			if (response.transType === "CREATEBUDGET" && response.agreement &&
 				["business", "governmental"].includes(response.agreement.budgetType)) {
@@ -15534,16 +15635,14 @@ static Base64 = {
 				}
 			}
 			if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
-				const genesisErr = this.#genesisError(response, isExchangeTrans)
-					|| (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
-					|| await this.#verifyPairing(response);
-				if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
+				const genesisErr = await this.#genesisCheck(response, isExchangeTrans);
+				if (genesisErr) { await this.#rejectResponse(genesisErr, response); return false; }
 				this.response = response;
 				await this.sendData(response);
 				return true;
 			}
-			
-			
+
+
 			this.response     = JSON.parse( JSON.stringify( response ) );
 			//console.log("fBlock: " + JSON.stringify( fBlock ) );
 			
@@ -15555,8 +15654,12 @@ static Base64 = {
 
 			this.s.processingID 	= this.s.processingID + ',' + response.blockID;
 
-			if(response.version != this.#version && response.version < this.#version ){
-				this.#rejectResponse(`block not in the same version as the verifier, owner needs to upgrade`, response );
+			// N18: compare versions as numbers, so "10.0.0" is newer than "2.0.0"
+			// Older versions are still accepted before the cut-off, and afterwards only for blocks the server
+			// stored before it. A new block can't claim an old version to dodge the 2.1.0 rules.
+			if (this.#compareVersions(response.version, this.#version) < 0 && this.#compareVersions(response.version, this.#RULES_V21) < 0
+				&& Date.now() >= this.#UPGRADE_CUTOFF && !(await this.#storedBeforeCutoff(response.blockID))) {
+				await this.#rejectResponse((navigator.onLine ? "" : this.#PENDING) + `block not in the same version as the verifier, owner needs to upgrade`, response );
 				return false;
 			}
 
@@ -15582,11 +15685,9 @@ static Base64 = {
 					
 				}
 
-				if (!fBlock.length && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
-					const genesisErr = this.#genesisError(response, isExchangeTrans)
-					|| (response.transType === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null)
-						|| await this.#verifyPairing(response);
-					if (genesisErr) { this.#rejectResponse(genesisErr, response); return false; }
+				if (!(fBlock && fBlock.blockID) && (response.transType === "CREATE" || response.transType === "CREATEBUDGET" || isExchangeTrans)) {
+					const genesisErr = await this.#genesisCheck(response, isExchangeTrans);
+					if (genesisErr) { await this.#rejectResponse(genesisErr, response); return false; }
 					this.response = response;
 					await this.sendData(response);
 					return true;
@@ -15603,7 +15704,11 @@ static Base64 = {
 				
 				let exNote 		= await this.getCurrentExchangeNote( response.noteType );
 				
-				if( ! exNote || ! exNote.noteServer ) return false;
+				// N12: not being able to look the staff record up is "pending", never a silent pass or fail
+				if( ! exNote || ! exNote.noteServer ) {
+					await this.#rejectResponse(this.#PENDING + "can't find the exchange market to check this staff signature", response);
+					return false;
+				}
 				
 				let verified = await this.getData(["staff", "sBlockID"], [scriptKey, response.blockID], exNote.noteServer);
 				
@@ -15624,20 +15729,9 @@ static Base64 = {
 				
 			}
 
-			if( response.noteServer && this.supabases && this.supabases.length < 24 ){
-				const [supabaseUrl, supabaseKey] = response.noteServer.split(" - ");
-
-				if(supabaseKey && supabaseUrl){
-					const client = this.supabase;
-					this.supabase 	= null;
-					this.createClient(false,supabaseUrl, supabaseKey );
-
-					if(client){
-						this.supabase = client;
-					}
-				}
-					
-			}
+			// N10: verifying a stranger's block no longer connects this node to the server the block names.
+			// That used to add the server to this.supabases, so runSupabase then wrote this node's own blocks
+			// there. Servers are added only through addTrustedServer(), on purpose.
 			
 			/* //console.log("Check Former Block: " + JSON.stringify( fBlock ), "Check Response Block: " + JSON.stringify( response ) );
 			await this.createAlert("Check Verifying Blocks "); */
@@ -15658,7 +15752,8 @@ static Base64 = {
 					
 					if( block.exchangeNote && block.exchangeNote.exchangeKey && block.exchangeNote.exchangeKey != response.exchangeNote.exchangeKey ){
 						
-						let test = response.noteType.slice( 0, creditType.lastIndexOf("CRD"));
+						// N12: creditType was never defined here, so this line always threw a ReferenceError
+						let test = String(response.noteType || "").slice( 0, String(response.noteType || "").lastIndexOf("CRD"));
 						//protect Scriptbank exchange Notes
 						if( this.#fiatCurrencies[test] && ! response.exchangeNote.noteServer.includes( this.#default_scriptbill_server ) )
 							response.exchangeNote.noteServer = `https://${test}.${this.#default_scriptbill_server.substring(8)}`;
@@ -15728,11 +15823,11 @@ static Base64 = {
 				}
 				
 				//lastly we verify if the key was correct or we are having a fraudulent change in the budget block's key. so we query for the create budget block to verify the budget key used.
-				console.log(`check response`, response );
 				if (response.transType !== "BUSINESS") {
 					const genesis = response.transType === "CREATEBUDGET" ? null : await this.#budgetGenesis(response.agreement.budgetID);
-					if (response.transType !== "CREATEBUDGET" && !genesis && navigator.onLine) {
-						this.#rejectResponse("Couldn't find the block that created this budget", response);
+					if (response.transType !== "CREATEBUDGET" && !genesis) {
+						// N11: offline, a missing genesis is "pending", not a pass
+						await this.#rejectResponse((navigator.onLine ? "" : this.#PENDING) + "Couldn't find the block that created this budget", response);
 						return false;
 					}
 					if (genesis) {
@@ -15774,8 +15869,8 @@ static Base64 = {
 				//lastly we verify if the key was correct or we are having a fraudulent change in the budget block's key. so we query for the create budget block to verify the budget key used.
 				if (response.transType !== "CREATEPRODUCT") {
 					const created = await this.getTransBlock(1, { productID: response.productID, transType: "CREATEPRODUCT" });
-					if (!created.length && navigator.onLine) {
-						this.#rejectResponse("Couldn't find the block that created this product", response);
+					if (!created.length) {
+						await this.#rejectResponse((navigator.onLine ? "" : this.#PENDING) + "Couldn't find the block that created this product", response);
 						return false;
 					}
 				}
@@ -15794,13 +15889,8 @@ static Base64 = {
 			
 			
 			
-			if (isExchangeTrans && !(fBlock && fBlock.blockID)) {
-				const mErr = this.#genesisError(response, isExchangeTrans) || await this.#verifyPairing(response) || await this.#checkMarketPayout(response);
-				if (mErr) { this.#rejectResponse(mErr, response); return false; }
-				this.response = response;
-				this.sendData(response);
-				return true;
-			}
+			// (The old "isExchangeTrans && no parent" shortcut that lived here is gone (N2): every parentless
+			// market-key block is handled by #genesisCheck above and can only be an exchange payout.)
 			
 			//this will be useful in calculating the current note value of the 
 			//connected block. Only blocks with agreeType of product will UPDATE
@@ -15814,26 +15904,8 @@ static Base64 = {
 			//to run Scriptbill code the former blocks must be intact.
 			if( fBlock && fBlock.blockID && fBlock.nextBlockID ){
 
-				//for budgets, we have to understand that budgets are preferences of the note holder and we can't check for
-				//compromized content because the user can update and remove the budget from the database any time
-				let budgets = response.budgetRefs;
-				let x, budget, value = 0;
-				let len 	= budgets && budgets.length ? budgets.length : 0; 
-				for( x = 0; x < len; x++ ){
-					this.budgetID		= budgets[x];
-					this.server 		= fBlock.noteServer;
-					budget				= await this.getCurrentBudgetBlock( this.budgetID );
-					
-					if( budget && budget.agreement && budget.agreement.value ) {
-						value 			+= parseFloat( budget.agreement.value );
-					}				
-				}
-				
-				//budget means an already set transaction value.
-				let transValue = parseFloat( response.transValue ) + value;	
-				
-				console.log("FOrmer Block During verification: ", fBlock, "gotten by: ", gottenBy)
-				console.log("response Block During verification: ", response)
+				// N19: the old budgetRefs loop summed budget values it never used and set this.budgetID /
+				// this.server as a side effect. Removed.
 				
 				//verifying the blocks.
 				//verifying the block id, the next block ID test will ensure that the current note secret was used to calculate
@@ -15857,13 +15929,26 @@ static Base64 = {
 					this.#rejectResponse("an exchange payout block can't have a child block", response);
 					return false;
 				}
-				const nvErr = await this.#checkNoteValue(fBlock, response, !!this.splitBlock);
-				if (nvErr) { this.#rejectResponse(nvErr, response); return false; }
+				const nvErr = this.#timeError(fBlock, response)
+					|| await this.#chainTagError(fBlock, response, !!this.splitBlock)
+					|| await this.#checkNoteValue(fBlock, response, !!this.splitBlock);
+				if (nvErr) { await this.#rejectResponse(nvErr, response); return false; }
 				
-				const pairErr = await this.#verifyPairing(response)
+				const pairErr = (this.#isV21(response) && this.#UNSUPPORTED_TYPES.has(response.transType)
+						? response.transType + " is no longer a supported transaction type" : null)
+					|| await this.#verifyPairing(response)
 					|| await this.#checkMarketPayout(response)
-					|| await this.#verifyInvest(response);
-				if (pairErr) { this.#rejectResponse(pairErr, response); return false; }
+					|| await this.#verifyInvest(response)
+					|| await this.#verifyCreditLine(response, fBlock, !!this.splitBlock)
+					|| await this.#verifyInterestPay(response, fBlock)
+					|| await this.#verifyPublicNote(response, fBlock)
+					|| await this.#verifyMarketMoves(response)
+					|| await this.#verifyExchangeRate(response)
+					|| await this.#verifyStock(response)
+					|| await this.#verifyBudgetUpdate(response)
+					|| await this.#verifyDepositGroup(response)
+					|| await this.#verifySecurityPay(response);
+				if (pairErr) { await this.#rejectResponse(pairErr, response); return false; }
 				//testing the credit type, a block that connects should have the same credit type.
 				if( fBlock.noteType != response.noteType ) {
 					this.response     = JSON.parse( JSON.stringify( response ) );
@@ -15978,6 +16063,577 @@ static Base64 = {
 		}
 	}
 
+	// ═══════════════════════════ VERIFIER HARDENING (review N1-N19, T*, X*) ═══════════════════════════
+
+	// ── Upgrade cut-off ──
+	// Blocks the server stored before this time may still use the old hash scheme (hashScheme != 2) and
+	// version 2.0.0 rules. Anything stored after it must be hashScheme 2 and version 2.1.0 or later.
+	// This relies on the server stamping created_at itself (see scriptbill_rls_hardening.sql: the
+	// sb_force_created_at trigger), because a client-supplied time could be backdated.
+	// Set this to the moment you deploy 2.1.0.
+	static #UPGRADE_CUTOFF = Date.parse("2026-12-20T00:00:00Z");
+	static #RULES_V21 = "2.1.0";
+
+	// ── "Pending" verdicts (N11, N12) ──
+	// A check that can't be run right now (offline, server down) must neither pass nor reject: rejecting
+	// deletes the block and broadcasts it as fraud. Such reasons start with #PENDING, or read
+	// "can't check ... right now". #rejectResponse only records them; verifyData doesn't store a verdict,
+	// so the block is checked again later.
+	static #PENDING = "PENDING: ";
+	static #pendingIDs = new Set();
+	static #isPendingReason(reason) {
+		const r = String(reason || "");
+		return r.startsWith(this.#PENDING) || /can'?t (check|find|look)[^.]*right now/i.test(r);
+	}
+
+	// numeric version compare: "10.0.0" > "2.0.0"
+	static #compareVersions(a, b) {
+		const pa = String(a || "0").split(".").map((x) => parseInt(x, 10) || 0);
+		const pb = String(b || "0").split(".").map((x) => parseInt(x, 10) || 0);
+		for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+			const d = (pa[i] || 0) - (pb[i] || 0);
+			if (d) return d < 0 ? -1 : 1;
+		}
+		return 0;
+	}
+	static #isV21(b) { return !!b && this.#compareVersions(b.version, this.#RULES_V21) >= 0; }
+
+	// When the main server first stored this block (server time), or null if it isn't stored / can't be read.
+	static async #storedCreatedAt(blockID) {
+		try {
+			const client = this.createClient();
+			if (!client || !blockID) return null;
+			const { data, error } = await client.from("blocks").select("created_at").eq("blockID", blockID).limit(1);
+			if (error || !data || !data[0] || !data[0].created_at) return null;
+			const t = Date.parse(data[0].created_at);
+			return Number.isFinite(t) ? t : null;
+		} catch (_) { return null; }
+	}
+
+	// True when the server stored this block before the upgrade cut-off.
+	static async #storedBeforeCutoff(blockID) {
+		const t = await this.#storedCreatedAt(blockID);
+		return t !== null && t < this.#UPGRADE_CUTOFF;
+	}
+
+	// N8: the old hash scheme (and pre-2.1.0 versions) only for blocks stored before the cut-off.
+	static async #legacySchemeError(response) {
+		if (Date.now() < this.#UPGRADE_CUTOFF) return null;              // grace period before the cut-off
+		if (await this.#storedBeforeCutoff(response.blockID)) return null;
+		if (!navigator.onLine) return this.#PENDING + "offline: can't check when this legacy block was stored";
+		return "blocks made after the upgrade must use hashScheme 2";
+	}
+
+	// N13: is this node's default server the genuine Scriptbill server? Checked once per session.
+	static #serverIntegrity = null;     // null: not checked, true: fine, string: the problem
+	static async #serverIntegrityError() {
+		if (this.#serverIntegrity === true) return null;
+		if (typeof this.#serverIntegrity === "string") return this.#PENDING + this.#serverIntegrity;
+		if (!navigator.onLine || !this.#note || !this.#note.noteAddress || !this.#note.noteSecret) return null;
+		try {
+			const check = await this.getData("scriptbillPing", "TRUE", this.#default_scriptbill_server);
+			if (!check || typeof check !== "object" || !check.isScriptbillServer) return null;   // not reachable: try later
+			let defaultKey = await this.getData(["defaultKey", "noteAddress"], ["true", this.#note.noteAddress], this.#default_scriptbill_server);
+			if (!defaultKey || typeof defaultKey !== "string") { this.#serverIntegrity = true; return null; }
+			const id = await this.generateKey(10);
+			await this.setPrivateKey(this.#note.noteSecret, id);
+			defaultKey = await this.#decrypt(defaultKey, id);
+			await this.setPrivateKey(defaultKey, id);
+			defaultKey = await this.getPublicKey(id);
+			if (defaultKey !== this.#odogwu) {
+				// never overwrite #odogwu: it's the reference the check compares against
+				this.#serverIntegrity = "this node's Scriptbill server failed its integrity check; verification is paused";
+				this.errorMessage("You are running an adulterated version of Scriptbill. Blocks won't be verified until this is fixed.");
+				return this.#PENDING + this.#serverIntegrity;
+			}
+			this.#serverIntegrity = true;
+		} catch (e) { console.error(e); }
+		return null;
+	}
+
+	// N10: servers are trusted on purpose, never because a block named them.
+	static addTrustedServer(url, key) {
+		if (typeof url !== "string" || typeof key !== "string" || !/^https:\/\//.test(url.trim()) || !key.trim()) return false;
+		if (!this.supabases) this.supabases = [];
+		if (this.supabases.length >= 24) return false;
+		const main = this.supabase;
+		this.supabase = null;
+		const c = this.createClient(false, url.trim(), key.trim());
+		if (main) this.supabase = main;
+		return !!c;
+	}
+
+	// N1, N2: a block with no parent. A CREATE / CREATEBUDGET starts at zero and must be signed; a block signed
+	// with the public market key can only be an exchange payout (and is still value-checked through pairing).
+	static async #genesisCheck(response, isExchangeTrans) {
+		const t = response.transType;
+		if (isExchangeTrans && t !== "CREATE" && t !== "CREATEBUDGET") {
+			if (!(t === "EXCHANGE" && response.exchangeSide === "buy" && response.billed === false))
+				return "a block signed with the market key and no parent can only be an exchange payout";
+		}
+		const err = this.#genesisError(response, isExchangeTrans)
+			|| (t === "CREATEBUDGET" ? this.#budgetBlockShapeError(response) : null);
+		if (err) return err;
+		if (t === "CREATE" && (response.referenceID || response.blockRef || this.#n(response.loanValue) || response.creditDraw))
+			return "CREATE can't reference, pair or borrow";
+		// N1: the signature must bind the block. hashScheme 2 blocks were already rehashed in verifyData;
+		// legacy blocks at least need blockSign to verify over the stored blockHash.
+		if (!response.blockSign || !response.blockKey || !response.blockHash) return "a genesis block must be signed";
+		if (!(await this.Verify(response.blockSign, response.blockKey, response.blockHash))) return "the genesis block's signature is invalid";
+		const payout = isExchangeTrans && t === "EXCHANGE";
+		return await this.#chainTagError(null, response, false, payout) || await this.#verifyPairing(response);
+	}
+
+	// N15: a block can't be older than its parent, or more than a few minutes in the future. When the server
+	// already holds the block, its server-side created_at also bounds how far transTime can be backdated
+	// for the settlement check (see #verifySettlement).
+	static #CLOCK_SKEW_MS = 10 * 60 * 1000;
+	static #timeError(parent, response) {
+		const t = this.#n(response.transTime);
+		if (!(t > 0)) return "the block has no transTime";
+		if (parent && this.#n(parent.transTime) > t) return "the block is older than its parent";
+		if (t > Date.now() + this.#CLOCK_SKEW_MS) return "the block's transTime is in the future";
+		return null;
+	}
+
+	// chainTag is the identity most rules key on (deposit locks, refunds, cancels, settlements), but nothing
+	// stopped a block from switching it. A chain keeps its tag, and a new tag can't be one another chain
+	// already uses. Exchange payouts (parentless, unbilled, childless) share the market's tag by design.
+	static async #chainTagError(parent, response, viaSplit, isPayout = false) {
+		const tag = response.chainTag;
+		if (parent && !viaSplit && parent.chainTag) {
+			return tag === parent.chainTag ? null : "a note can't change its chainTag";
+		}
+		if (!tag || isPayout) return null;
+		const rows = await this.#blockRows({ "raw->>chainTag": tag }, "blockID, transTime");
+		if (!rows) return this.#PENDING + "can't check this chainTag right now";
+		const t = this.#n(response.transTime);
+		const parentID = parent ? parent.blockID : null;
+		if (rows.some((r) => r && r.blockID && r.blockID !== response.blockID && r.blockID !== parentID
+			&& !this.isRejectedBlock(r.blockID) && this.#n(r.transTime) < t)) return "that chainTag already belongs to another note";
+		return null;
+	}
+
+	// ── Credit line: LOAN and buying on credit (T10, T17) ──
+	// loanValue follows the chain, and new borrowing can't take the note past its rank's credit level.
+	// The rank comes from the balance before this block minus what's already owed, so every verifier
+	// computes the same figure. Handlers use the same #creditRoom, so honest blocks pass.
+	static #loanChange(b) {
+		let d = this.#n(b.autoLoan);
+		if (b.transType === "LOAN") d += this.#n(b.transValue);
+		else if (b.transType === "BUYPRODUCT" || b.transType === "PRODUCTSUB") d += this.#n(b.creditDraw);
+		else if (b.transType === "INTERESTPAY") d -= this.#n(b.principalPaid);
+		return d;
+	}
+
+	// How much more a note can borrow, given its balance and its current loan.
+	static async #creditRoom(noteType, noteValue, loanValue) {
+		const code = await this.#txRankCode({ noteType, noteValue, loanValue, walletRank: "x" });
+		const rank = Object.values(this.#scriptbillRanks).find((r) => r.code === code) || Object.values(this.#scriptbillRanks)[0];
+		return Math.max(0, this.#n(rank.credit_level) - this.#n(loanValue));
+	}
+
+	static async #verifyCreditLine(response, parent, viaSplit) {
+		if (!this.#isV21(response)) return null;
+		const borrowed = this.#n(response.creditDraw) + (response.transType === "LOAN" ? this.#n(response.transValue) : 0);
+		if (response.transType === "LOAN") {
+			if (!(this.#n(response.transValue) > 0)) return "loan amount must be above zero";
+			if (!response.agreement || response.agreement.agreeType !== "LOAN") return "a LOAN must carry its LOAN agreement";
+		}
+		if (viaSplit) return borrowed > 0 ? "a split child's first block can't borrow" : null;
+		const prevLoan = this.#n(parent && parent.loanValue);
+		const expect = prevLoan + this.#loanChange(response);
+		if (expect < -1e-9) return "repayment is larger than the loan";
+		if (Math.abs(this.#n(response.loanValue) - expect) > 1e-6) return "loanValue should be " + expect;
+		if (borrowed > 0) {
+			const room = await this.#creditRoom(response.noteType, response.noteValue, prevLoan);
+			if (borrowed > room + 1e-6) return "this borrows past the note's credit level; " + room + " is left";
+		}
+		return null;
+	}
+
+	// ── INTERESTPAY (T11) ──
+	// Only principalPaid reduces the loan; the rest is interest, capped at the loan agreement's rate for one
+	// period. The market gets the payment by receiving it, not by an extra bump to exchangeValue.
+	static async #loanAgreement(chainTag, agreeID) {
+		if (!chainTag || !agreeID) return null;
+		const rows = await this.#blockRows({ transType: "LOAN", "raw->>chainTag": chainTag }, "raw");
+		if (!rows) return undefined;
+		const loan = rows.map((r) => r && r.raw).find((b) => b && b.agreement && b.agreement.agreeID === agreeID && !this.isRejectedBlock(b.blockID));
+		return loan ? loan.agreement : null;
+	}
+	static #loanRate(agreement) {
+		const r = this.#n(agreement && agreement.interestRate);
+		return r > 0 && r < 1 ? r : 0;
+	}
+
+	static async #verifyInterestPay(response, parent) {
+		if (response.transType !== "INTERESTPAY" || !this.#isV21(response)) return null;
+		const agreeID = response.agreement && response.agreement.agreeID;
+		if (!agreeID || !parent || !(parent.agreements || {})[agreeID]) return "that loan agreement isn't on this note";
+		const ag = await this.#loanAgreement(response.chainTag, agreeID);
+		if (ag === undefined) return this.#PENDING + "can't check the loan agreement right now";
+		if (!ag) return "INTERESTPAY must pay a LOAN made by this note";
+		const prevLoan = this.#n(parent.loanValue);
+		const amount = this.#n(response.transValue);
+		const principal = this.#n(response.principalPaid);
+		if (principal < -1e-9 || principal > Math.min(amount, prevLoan) + 1e-9) return "principalPaid must be between 0 and what is owed";
+		const interest = amount - principal;
+		if (interest > prevLoan * this.#loanRate(ag) + 1e-6) return "interest paid is more than one period of the loan's rate";
+		return null;
+	}
+
+	// ── Public notes (X2, N9) ──
+	// A credit's exchange-market note and a business's note are public: their secret is the exchangeKey in
+	// every block, and the market's blockKey is public too, so anyone can extend their chain. Such a chain may
+	// only take value out through transactions the verifier can fully check.
+	static async #isPublicNoteBlock(b) {
+		if (!b || !b.chainTag) return false;
+		if (b.publicChain) return true;
+		for (const m of [b.exchangeNote, b.productNote]) {
+			if (m && typeof m.exchangeKey === "string" && m.exchangeKey && b.chainTag === await this.#chainTag(m.exchangeKey)) return true;
+		}
+		return false;
+	}
+	static #publicDebitOk(b) {
+		const t = b.transType;
+		if (t === "EXCHANGE") return b.exchangeSide === "buy" && b.billed === false;
+		if (t === "PROFITSHARING" || t === "STOCKPAY" || t === "BONDPAY") return true;
+		if (t === "AGREESEND") return !!(b.refundID || b.execID);
+		if (t === "SEND") return !!(b.itemOf || b.forwardOf);
+		if (t === "BUYBOND") return !!b.taxOf;
+		return false;
+	}
+	static async #verifyPublicNote(response, parent) {
+		if (!this.#isV21(response)) return null;
+		const pub = await this.#isPublicNoteBlock(response) || await this.#isPublicNoteBlock(parent);
+		if (!pub) return null;
+		if (this.#valueEffect(response) < 0 && this.#n(response.transValue) > 0 && !this.#publicDebitOk(response))
+			return "a public market note can only pay out through rule-checked transactions (" + response.transType + " isn't one)";
+		if (response.transType === "LOAN" || this.#n(response.creditDraw) > 0) return "a public market note can't borrow";
+		return null;
+	}
+
+	// ── Market moves (X2, N9) ──
+	// Every block carries its credit's exchange note and takes the next exBlockID. On 2.1.0 blocks the
+	// exchange note's exchangeValue / demandValue must equal the previous market block's values plus exactly
+	// this block's own effect. #txFinalize builds them with the same #exchangeDelta, so honest blocks match.
+	static #supplyOrDemand(prev, a) {
+		return this.#n(prev.exchangeValue) >= a ? { exchange: -a, demand: 0 } : { exchange: 0, demand: a };
+	}
+	static async #exchangeDelta(b, prev) {
+		const a = this.#n(b.transValue);
+		const zero = { exchange: 0, demand: 0 };
+		switch (b.transType) {
+			case "LOAN": return this.#supplyOrDemand(prev, a);
+			case "DEPOSIT": return b.billed === true && b.agreement && b.agreement.depositInstanceKey ? this.#supplyOrDemand(prev, a) : zero;
+			case "EXCHANGE": return b.exchangeSide === "sell" ? { exchange: a, demand: 0 } : b.exchangeSide === "buy" ? this.#supplyOrDemand(prev, a) : zero;
+			case "BONDPAY": return { exchange: -a, demand: 0 };
+			case "BUYBOND": return b.marketPaid ? { exchange: a, demand: 0 } : zero;
+			case "SOLDBOND": {
+				if (b.sellOf || !b.referenceID) return zero;
+				const buy = ((await this.getTransBlock(1, { blockID: b.referenceID }).catch(() => [])) || [])[0];
+				return buy && !buy.marketPaid ? { exchange: a, demand: 0 } : zero;
+			}
+			default: return zero;
+		}
+	}
+	static #marketFigures(m) {
+		if (!m || typeof m !== "object" || !m.exchangeID) return null;
+		return { exchangeID: m.exchangeID, exchangeValue: this.#n(m.exchangeValue), demandValue: this.#n(m.demandValue), motherValue: this.#n(m.motherValue) };
+	}
+	static #marketStateOf(b) {
+		return { ex: this.#marketFigures(b.exchangeNote), pr: this.#marketFigures(b.productNote), buy: this.#marketFigures(b.buyExchangeNote) };
+	}
+	// A block's signed market figures (2.1.0), or for older blocks the unsigned copy, which is used only to
+	// carry a chain's starting point forward.
+	static #signedMarket(b, which = "ex") {
+		if (b && b.marketState && b.marketState[which]) return b.marketState[which];
+		const field = which === "pr" ? "productNote" : which === "buy" ? "buyExchangeNote" : "exchangeNote";
+		return this.#marketFigures(b && b[field]);
+	}
+	static async #marketTipState(exchangeID, exBlockID) {
+		if (!exchangeID || !exBlockID) return null;
+		const prev = ((await this.getTransBlock(1, { exBlockID }).catch(() => [])) || [])[0];
+		const m = this.#signedMarket(prev, "ex");
+		if (!prev || !m || m.exchangeID !== exchangeID || this.isRejectedBlock(prev.blockID)) return null;
+		return m;
+	}
+	static async #verifyMarketMoves(response) {
+		if (!this.#isV21(response)) return null;
+		if (!response.marketState || typeof response.marketState !== "object") return "a 2.1.0 block must carry its signed marketState";
+		const want = this.#marketStateOf(response);
+		for (const k of ["ex", "pr", "buy"]) {
+			const a = response.marketState[k], b = want[k];
+			if ((a && a.exchangeID) !== (b && b.exchangeID)) return "marketState doesn't name the same markets as the block";
+		}
+		const m = response.marketState.ex;
+		if (!m || !m.exchangeID || !response.exFormerBlockID) return null;   // first block of a market chain
+		const prev = await this.#marketTipState(m.exchangeID, response.exFormerBlockID);
+		if (!prev) return null;                                             // older chain: can't judge
+		const d = await this.#exchangeDelta(response, prev);
+		const ex = this.#n(prev.exchangeValue) + d.exchange;
+		const dm = this.#n(prev.demandValue) + d.demand;
+		if (Math.abs(this.#n(m.exchangeValue) - ex) > 1e-6 || Math.abs(this.#n(m.demandValue) - dm) > 1e-6)
+			return `exchange note should read exchangeValue ${ex}, demandValue ${dm} after this block`;
+		if (Math.abs(this.#n(m.motherValue) - this.#n(prev.motherValue)) > 1e-6) return "a block can't change the market's motherValue";
+		return null;
+	}
+
+	// ── EXCHANGE price (T43) ──
+	// buyAmount is recomputed from the two markets' states, not taken from the seller. The sell market's state
+	// is the market block before this one; the buy market's copy must match one of its recent market blocks.
+	static async #verifyExchangeRate(response) {
+		if (response.transType !== "EXCHANGE" || response.exchangeSide !== "sell" || !this.#isV21(response)) return null;
+		const sellPrev = await this.#marketTipState(response.marketState && response.marketState.ex && response.marketState.ex.exchangeID, response.exFormerBlockID);
+		const buy = response.marketState && response.marketState.buy;
+		if (!sellPrev || !buy || !buy.exchangeID) return "can't price this exchange: market states are missing";
+		const client = this.createClient();
+		if (!client) return this.#PENDING + "can't check the buy market right now";
+		const { data, error } = await client.from("blocks").select("raw")
+			.eq("raw->exchangeNote->>exchangeID", buy.exchangeID)
+			.lte("transTime", String(this.#n(response.transTime)))
+			.order("transTime", { ascending: false }).limit(5);
+		if (error) return this.#PENDING + "can't check the buy market right now";
+		const same = (x) => x && ["exchangeValue", "demandValue", "motherValue"].every((k) => Math.abs(this.#n(x[k]) - this.#n(buy[k])) <= 1e-6);
+		if (data && data.length && !data.map((r) => r && r.raw && this.#signedMarket(r.raw, "ex")).some(same))
+			return "the buy market's state on this block isn't one it actually had";
+		const si = this.#marketIndex(sellPrev), bi = this.#marketIndex(buy);
+		if (!(si > 0 && bi > 0)) return "market prices aren't available for this exchange";
+		const want = this.#n(response.transValue) * bi / si;
+		if (Math.abs(this.#n(response.buyAmount) - want) > 1e-6 * Math.max(1, want)) return "buyAmount should be " + want;
+		const buyNote = response.buyExchangeNote || {};
+		if (buyNote.noteType && response.buyCredit !== buyNote.noteType) return "buyCredit doesn't match the buy market";
+		return null;
+	}
+
+	// ── Product stock (T17) ──
+	// units on a product version is the stock left when it was published. Purchases since that version count
+	// against it, so stock runs out network-wide, not just on the buyer's copy.
+	static async #productVersionAt(productID, t) {
+		const versions = ((await this.getTransBlock(50, { productID }).catch(() => [])) || [])
+			.filter((x) => x && ["CREATEPRODUCT", "UPDATEPRODUCT"].includes(x.transType) && !this.isRejectedBlock(x.blockID) && this.#n(x.transTime) < t)
+			.sort((a, b) => this.#n(b.transTime) - this.#n(a.transTime));
+		return versions[0] || null;
+	}
+	static async #unitsSold(productID, since, before, exceptID) {
+		const rows = await this.#blockRows({ "raw->>productID": productID, transType: "BUYPRODUCT" }, "blockID, transTime");
+		if (!rows) return null;
+		return this.#liveBefore(rows, before, exceptID).filter((r) => this.#n(r.transTime) >= since).length;
+	}
+	static async #verifyStock(response) {
+		if (response.transType !== "BUYPRODUCT" || !this.#isV21(response) || !response.productID) return null;
+		const t = this.#n(response.transTime);
+		const v = await this.#productVersionAt(response.productID, t);
+		if (!v || !v.agreement || !v.agreement.productConfig) return "the product this buys wasn't found";
+		const units = parseInt(v.agreement.productConfig.units);
+		if (!Number.isFinite(units)) return null;                         // unlimited
+		const sold = await this.#unitsSold(response.productID, this.#n(v.transTime), t, response.blockID);
+		if (sold === null) return this.#PENDING + "can't count this product's sales right now";
+		if (sold >= units) return "this product is sold out";
+		if (Math.abs(this.#n(response.transValue) - this.#n(v.agreement.productConfig.value)) > 1e-6) return "BUYPRODUCT must pay the product's price";
+		return null;
+	}
+
+	// ── UPDATEBUDGET (T21, X4) ──
+	// An update can change the budget's description and settings, not its identity or its money: budgetID,
+	// budgetType, stockID, budgetItems and value stay as they were, and the block carries its own budgetID.
+	static async #verifyBudgetUpdate(response) {
+		if (response.transType !== "UPDATEBUDGET" || !this.#isV21(response)) return null;
+		const a = response.agreement || {};
+		if (response.budgetID !== a.budgetID) return "an UPDATEBUDGET block must carry its budget's budgetID";
+		const prev = await this.#budgetBefore(a.budgetID, response.transTime, response.blockID);
+		if (!prev) return this.#PENDING + "can't find the budget being updated right now";
+		const pa = prev.agreement || {};
+		for (const k of ["budgetID", "budgetType", "stockID"]) if ((a[k] || "") !== (pa[k] || "")) return "UPDATEBUDGET can't change the budget's " + k;
+		if (JSON.stringify(a.budgetItems || []) !== JSON.stringify(pa.budgetItems || [])) return "UPDATEBUDGET can't change budgetItems; use the item transactions";
+		if (Math.abs(this.#n(a.value) - this.#n(pa.value)) > 1e-6) return "UPDATEBUDGET can't change the budget's value";
+		return null;
+	}
+
+	// ── Deposits and withdrawals, many-to-many (T9) ──
+	// The block that starts a deal (a DEPOSIT or a WITHDRAW with no referenceID) is the initiator and creates
+	// the deal's blockRef. Blocks of the other type join it: referenceID = the initiator, same blockRef. One
+	// DEPOSIT can be filled by many WITHDRAWs and one WITHDRAW by many DEPOSITs; joiners together can't
+	// exceed the initiator, so when it's full both sides total the same. Each initiator/joiner pair is
+	// confirmed on its own: an AGREEMENTREQUEST with referenceID = the initiator and pairOf = the joiner
+	// (it gets its own blockRef), then an AGREEMENTSIGN by the other party (referenceID = the request).
+	// A WITHDRAW is debited when made. A DEPOSIT is credited when made, but that credit stays locked
+	// (unspendable) until its pairs are confirmed.
+	static #isDealType(b) { return !!b && (b.transType === "DEPOSIT" || b.transType === "WITHDRAW"); }
+	static #isInstanceDeposit(b) { return !!b && b.transType === "DEPOSIT" && !b.referenceID && !!(b.agreement && b.agreement.depositInstanceKey); }
+	static #isDealInitiator(b) {
+		return this.#isDealType(b) && b.billed === true && !b.referenceID && !this.#isInstanceDeposit(b) && !!b.blockRef;
+	}
+	static async #dealInitiatorOf(b) {
+		if (!this.#isDealType(b) || !b.referenceID) return null;
+		const i = ((await this.getTransBlock(1, { blockID: b.referenceID }).catch(() => [])) || [])[0] || null;
+		if (!i || !this.#isDealType(i) || i.transType === b.transType || i.referenceID) return null;
+		return i;
+	}
+
+	// Is the pair (initiator, joiner) confirmed before t? true / false, or null when it can't be checked.
+	static async #pairConfirmed(init, join, t = Infinity) {
+		const parties = new Set([init.chainTag, join.chainTag].filter(Boolean));
+		const sets = [await this.#blockRows({ transType: "AGREEMENTREQUEST", referenceID: init.blockID }, "raw")];
+		// older deals: the request referenced the deposit itself
+		const dep = init.transType === "DEPOSIT" ? init : join;
+		if (dep.blockID !== init.blockID) sets.push(await this.#blockRows({ transType: "AGREEMENTREQUEST", referenceID: dep.blockID }, "raw"));
+		if (sets.some((x) => !x)) return null;
+		const reqs = [].concat(...sets).map((x) => x && x.raw).filter((r) => r && !this.isRejectedBlock(r.blockID)
+			&& this.#n(r.transTime) < t && parties.has(r.chainTag)
+			&& (r.referenceID === dep.blockID && dep.blockID !== init.blockID ? true : r.pairOf === join.blockID));
+		for (const r of reqs) {
+			const signs = await this.#blockRows({ transType: "AGREEMENTSIGN", referenceID: r.blockID }, "raw");
+			if (!signs) return null;
+			if (signs.map((x) => x && x.raw).some((g) => g && !this.isRejectedBlock(g.blockID) && this.#n(g.transTime) < t
+				&& parties.has(g.chainTag) && g.chainTag !== r.chainTag)) return true;
+		}
+		return false;
+	}
+
+	// Live joiners of an initiator before t (not rejected; those cancelled before confirming are dropped).
+	static async #dealJoiners(init, t = Infinity, exceptID = null) {
+		const joinType = init.transType === "DEPOSIT" ? "WITHDRAW" : "DEPOSIT";
+		const rows = await this.#blockRows({ transType: joinType, referenceID: init.blockID }, "raw");
+		if (!rows) return null;
+		const out = [];
+		for (const j of rows.map((r) => r && r.raw)) {
+			if (!j || j.blockID === exceptID || this.isRejectedBlock(j.blockID) || this.#n(j.transTime) >= t) continue;
+			if (j.billed !== true) continue;
+			if (this.#isV21(j) && j.blockRef !== init.blockRef) continue;
+			out.push(j);
+		}
+		return out;
+	}
+
+	// How much of an initiator is confirmed before t, or null if unknown.
+	static async #dealConfirmed(init, t = Infinity) {
+		const joins = await this.#dealJoiners(init, t);
+		if (!joins) return null;
+		let sum = 0;
+		for (const j of joins) {
+			const c = await this.#pairConfirmed(init, j, t);
+			if (c === null) return null;
+			if (c) sum += this.#n(j.transValue);
+		}
+		return sum;
+	}
+
+	// How much of a billed DEPOSIT's credit is still locked at t, or null if unknown.
+	static async #depositLocked(d, t = Infinity) {
+		if (!d || d.transType !== "DEPOSIT" || d.billed !== true || this.isRejectedBlock(d.blockID)) return 0;
+		if (this.#isInstanceDeposit(d)) return 0;                    // confirmed by the exchange market when billed
+		const v = this.#n(d.transValue);
+		if (!d.referenceID) {                                       // initiator: unlocked as withdrawals confirm
+			const c = await this.#dealConfirmed(d, t);
+			return c === null ? null : Math.max(0, v - c);
+		}
+		const init = await this.#dealInitiatorOf(d);
+		if (!init || this.isRejectedBlock(init.blockID)) return v;
+		const c = await this.#pairConfirmed(init, d, t);
+		return c === null ? null : (c ? 0 : v);
+	}
+
+	// What a CANCEL (or expiry refund) of a WITHDRAW gives back at t: the part no deposit confirmed.
+	static async #withdrawRemainder(wd, t = Infinity) {
+		const v = this.#n(wd.transValue);
+		if (!wd.referenceID) {
+			const c = await this.#dealConfirmed(wd, t);
+			return c === null ? null : Math.max(0, v - c);
+		}
+		const init = await this.#dealInitiatorOf(wd);
+		if (!init) return v;
+		const c = await this.#pairConfirmed(init, wd, t);
+		return c === null ? null : (c ? 0 : v);
+	}
+
+	// What a debit gives back when cancelled or refunded.
+	static async #debitDue(target, t = Infinity) {
+		if (target && target.transType === "WITHDRAW" && this.#isV21(target)) {
+			const r = await this.#withdrawRemainder(target, t);
+			return r === null ? null : Math.min(r, this.#cancelValue(target));
+		}
+		return this.#cancelValue(target);
+	}
+
+	static async #verifyDepositGroup(response) {
+		if (!this.#isDealType(response) || !this.#isV21(response)) return null;
+		const t = this.#n(response.transTime);
+		if (response.transType === "WITHDRAW" && response.billed !== true) return "a WITHDRAW is debited when it's made, so it must be billed";
+		if (response.billed !== true || this.#isInstanceDeposit(response)) return null;   // unbilled deposits move nothing; instance deposits: #verifyDepositClaim
+
+		if (!response.referenceID) {                                // initiator
+			if (!response.blockRef) return "a deal's first block must create its blockRef";
+			const same = await this.#blockRows({ blockRef: response.blockRef }, "blockID, transTime");
+			if (!same) return this.#PENDING + "can't check this deal's blockRef right now";
+			if (this.#liveBefore(same, t, response.blockID).length) return "that blockRef was already used";
+			return null;
+		}
+
+		const init = await this.#dealInitiatorOf(response);         // joiner
+		if (!init) return "a " + response.transType + " that joins a deal must reference a " + (response.transType === "DEPOSIT" ? "WITHDRAW" : "DEPOSIT") + " that started one";
+		if (this.isRejectedBlock(init.blockID)) return "the deal's first block was rejected";
+		if (init.noteType !== response.noteType) return "a deal is in one credit";
+		if (init.chainTag && init.chainTag === response.chainTag) return "a note can't join its own deal";
+		if (this.#isV21(init) && response.blockRef !== init.blockRef) return "a joining block keeps the deal's blockRef";
+		const cancelled = await this.#cancelOf(init.blockID, t);
+		if (cancelled === undefined) return this.#PENDING + "can't check the deal right now";
+		if (cancelled) return "that deal was cancelled";
+		const joins = await this.#dealJoiners(init, t, response.blockID);
+		if (!joins) return this.#PENDING + "can't check the deal right now";
+		const used = joins.reduce((s, j) => s + this.#n(j.transValue), 0);
+		if (used + this.#n(response.transValue) > this.#n(init.transValue) + 1e-9)
+			return "this is more than the deal has left (" + Math.max(0, this.#n(init.transValue) - used) + ")";
+		return null;
+	}
+
+	// ── Dividends and bond interest (T30, T31, X3) ──
+	// On 2.1.0 blocks STOCKPAY and BONDPAY debit the note that pays (they used to cost the payer nothing, so the
+	// payout was new credit). Each names the purchase it pays (payOf: the BUYSTOCK / BUYBOND that this budget
+	// sold), is paid at most once per period, and a bond stops paying at its bondExpiry. Only the buyer's own
+	// note can receive it.
+	static #SECURITY_PERIOD = "1 weeks";
+	static async #securitySale(purchase) {
+		const rows = await this.#blockRows({ referenceID: purchase.blockID }, "raw");
+		if (!rows) return undefined;
+		const type = purchase.transType === "BUYSTOCK" ? "SOLDSTOCK" : "SOLDBOND";
+		return rows.map((r) => r && r.raw).find((b) => b && b.transType === type && !b.sellOf && !this.isRejectedBlock(b.blockID)) || null;
+	}
+	static async #verifySecurityPay(response) {
+		const type = response.transType;
+		if ((type === "STOCKRECIEVE" || type === "BONDRECIEVE") && this.#isV21(response)) {
+			const pay = ((await this.getTransBlock(1, { blockID: response.referenceID }).catch(() => [])) || [])[0];
+			if (pay && (pay.transType === "STOCKPAY" || pay.transType === "BONDPAY") && pay.payOf) {
+				const p = ((await this.getTransBlock(1, { blockID: pay.payOf }).catch(() => [])) || [])[0];
+				if (!p || p.chainTag !== response.chainTag) return "only the note that bought the security can receive its payout";
+			}
+			return null;
+		}
+		if ((type !== "STOCKPAY" && type !== "BONDPAY") || !this.#isV21(response)) return null;
+		const t = this.#n(response.transTime);
+		const purchase = response.payOf ? ((await this.getTransBlock(1, { blockID: response.payOf }).catch(() => [])) || [])[0] : null;
+		const buyType = type === "STOCKPAY" ? "BUYSTOCK" : "BUYBOND";
+		if (!purchase || purchase.transType !== buyType || purchase.sellOf || this.isRejectedBlock(purchase.blockID)) return type + " must name the " + buyType + " it pays (payOf)";
+		if (purchase.budgetID !== response.budgetID) return "the purchase belongs to another budget";
+		const sale = await this.#securitySale(purchase);
+		if (sale === undefined) return this.#PENDING + "can't check the sale right now";
+		if (!sale) return "that purchase was never sold by the budget";
+		if (sale.chainTag !== response.chainTag && !(await this.#isPublicNoteBlock(response))) return "only the note that sold the security can pay it";
+		const period = parseInt(this.calculateTime(this.#SECURITY_PERIOD)) || 7 * 24 * 3600 * 1000;
+		const due = Math.floor((t - this.#n(sale.transTime)) / period);
+		const paid = await this.#blockRows({ transType: type, "raw->>payOf": purchase.blockID }, "blockID, transTime");
+		if (!paid) return this.#PENDING + "can't count earlier payouts right now";
+		if (this.#liveBefore(paid, t, response.blockID).length >= due) return "this holder's next payout isn't due yet";
+		if (type === "BONDPAY") {
+			const a = sale.agreement || {};
+			if (a.bondExpiry && a.bondExpiry !== "never" && t > this.#n(a.bondExpiry)) return "this bond has expired and pays no more interest";
+			const rate = this.#n(a.interestRate) > 0 ? this.#n(a.interestRate) : this.#n(this.interestRate);
+			if (this.#n(response.transValue) > this.#n(purchase.transValue) * rate + 1e-6) return "bond interest is more than one period at the bond's rate";
+		}
+		return null;
+	}
+
 		static #verifyInFlight = new Map();
 
 	static #verdicts() {
@@ -16011,10 +16667,11 @@ static Base64 = {
 
 		const run = (async () => {
 			let ok = false;
+			this.#pendingIDs.delete(response.blockID);
 			try {
 				if (response.hashScheme === 2) {
 					const hashErr = await this.#verifyBlockHashes(response);
-					if (hashErr) { this.#rejectResponse(hashErr, response); return false; }
+					if (hashErr) { await this.#rejectResponse(hashErr, response); return false; }
 				}
 				ok = (await this.#verifyDataCore(response)) === true;
 			} catch (e) {
@@ -16025,9 +16682,11 @@ static Base64 = {
 					this.s.processingID = this.s.processingID.split(",").filter((id) => id !== response.blockID).join(",");
 				}
 			}
-			// Store the answer once. A failure while offline is not stored, so it is retried later.
-			if (ok || navigator.onLine) this.#saveVerdict(response.blockID, ok);
-			return ok;
+			// N11: store the answer only when every check really ran. Offline, or when a check reported
+			// "pending", nothing is stored (pass or fail), so the block is checked again later.
+			const pending = this.#pendingIDs.has(response.blockID);
+			if (!pending && navigator.onLine) this.#saveVerdict(response.blockID, ok);
+			return pending ? false : ok;
 		})();
 
 		this.#verifyInFlight.set(response.blockID, run);
@@ -17512,7 +18171,10 @@ static Base64 = {
 		
 	}
 	
-	static async download_note( noteAddress = '', download = true ){
+	// Downloads the note encrypted with the password. confirmPassword (used by logout) always asks for the
+	// password twice, so a typo can't lock the file; otherwise the password from this page's login is used,
+	// or asked for. It no longer logs the note out; logout() does that.
+	static async download_note( noteAddress = '', download = true, confirmPassword = false ){
 		//console.log("download_note running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] 	= "download_note";
 		var funcUp 		= this.funcUp[ this.funcUp.length];
@@ -17587,15 +18249,23 @@ static Base64 = {
 			//console.log( "Password before download " + this.#password );
 			//await this.createAlert("Take Note!");
 			
-			if( ! this.#password && ! this.splitPersistently )
-				this.#password = await this.#getPassword();
-			
-			else if( this.splitPersistently && typeof this.splitPersistently == "string" )
-				this.#password 	= await this.#generatePassword( this.splitPersistently );		
-			
-			
-			
-			var string 			= this.#password;
+			// a PIN-protected note must be unlocked so the file carries its keys
+			if( this.#note.__pinVault ){
+				const full = await this.#ensureUnlocked( this.#note );
+				if( ! full ) return false;
+				this.#note = full;
+			}
+			let filePassword;
+			if( this.splitPersistently && typeof this.splitPersistently == "string" )
+				filePassword 	= await this.#generatePassword( this.splitPersistently );
+			else if( confirmPassword || ! this.#password ){
+				const typed = await this.#askPassword("Enter the password to encrypt your downloaded note. You'll need it, with the file, to log in again", true);
+				if( ! typed ){ this.errorMessage("The note wasn't downloaded: no password was given."); return false; }
+				filePassword = this.#password = await this.#generatePassword( typed );
+			}
+			else filePassword = this.#password;
+			delete this.#note.__pinVault;
+			var string 			= filePassword;
 			note 				= JSON.stringify( this.#note );
 			this.#note 			= null;
 			let pass 			= await this.hashed( string );
@@ -17612,26 +18282,7 @@ static Base64 = {
 			//console.log( 'note encrypt: ' + noteEncrypt );
 					
 			if( noteEncrypt ){
-				//delete any uploaded note before downloading the new note.
-				
 				delete this.s.uploadedNote;
-				delete sessionStorage.uploadedNote;
-				//delte the current note.
-				
-				delete this.s.currentNote;
-				delete sessionStorage.currentNote;
-				
-				if( chrome && chrome.storage ){
-					await chrome.storage.session.remove("currentNote");
-				}
-				
-				if( this.#passwordKey )
-					this.#passwordKey 		= false;
-				
-				
-				delete this.l.user_pass;
-				delete localStorage.user_pass;
-				
 				if( ! this.splitPersistently ){
 					let storage 		= await navigator.storage.getDirectory("scriptStorage", {create:true}).catch(error =>{this.errorMessage( error.toString() );  return false;});
 					
@@ -17743,103 +18394,32 @@ static Base64 = {
 	//Scriptbill function is designed to save the current note details to the database when generating a transaction.
 	//everyhting is saved locally on the client'this.s server, Scriptbill means that an attempt to log in even with the same details//on a strange server would not work, except there is an access to the current server.
 	static async saveNote( note = false, noteAddress = '' ){
-		//console.log("saveNote running " + this.funcUp[ this.funcUp.length]);
 		this.funcUp[ this.funcUp.length] = "saveNote";
-		//if the note address is not set, we return the this.
-		//await this.createAlert( ! this.#note );
-		if( ( ! this.noteAddress && noteAddress == '' ) && ! this.#note ) {
+		if( ( ! this.noteAddress && noteAddress == '' ) && ! this.#note && ! ( note && note.noteAddress ) ) {
 			this.errorMessage("couldn't find note to save when runing Scriptbill function saveNote");
-			return;			
+			return;
 		}
-		
 		try {
-			//console.log("Saving note!!!", note.noteValue );
 			if( ! this.#saveNote ) return;
-			
 			if( this.executeStrictly && this.note )
-				this.#note = Object.assign( this.note );		
-			
-			//this.autoInvestScriptbillBudget();	
-
-			//console.log("Saving note!!!");
-			
-			let messages = [];
-			if( this.s.message )
-				messages = JSON.parse( this.isJsonable( this.s.message ) ? this.s.message : '{}' );
-			
-			messages.push('We are storing the current note for ' + this.walletID);
-			this.s.message = JSON.stringify( messages );
-			
+				this.#note = Object.assign( this.note );
 			if( noteAddress != '' )
 				this.noteAddress = noteAddress;
-			
-			else if( ! this.noteAddress || this.#note.noteAddress != this.noteAddress  )
+			else if( note && note.noteAddress )
+				this.noteAddress = note.noteAddress;
+			else if( this.#note && this.#note.noteAddress )
 				this.noteAddress = this.#note.noteAddress;
-			
-			
-			if( ! this.#password )
-				this.#password = await this.#getPassword();	
-			
-			
-			if( ! this.#password ) {
-				let pass 		= await this.generateKey( 15 );
-				this.#password = await this.#generatePassword( pass );
-				this.errorMessage("Note was saved with an autogenerated password!!! Please ensure you save this password to use later while logging in your note to the server. " + pass );
-			}
-			
-				
-			
-			return await this.setCurrentNote( note ).then( async currentNote =>{
-				//console.log("Current Note Saved!!!");
-				let notes	= await this.getDataPersistently('ScriptNotes', 'notes');
-				let person	= await this.getDataPersistently('ScriptNotes', 'persons');
-				
-			
-				if( ! notes || ! this.isJsonable( notes ) )
-					notes = {};
-				
-				else 
-					notes = JSON.parse( notes );
-				
-				
-				let noteStr 				= JSON.stringify( note );
-				let password 				= await this.generateKey();
-				notes[ this.noteAddress ]	= await this.encrypt( noteStr, password );			
-				await this.savePersistently(notes, 'ScriptNotes', 'notes');
-				
-				
-				if(  this.#password ){
-					
-					if( ! person ){
-						let o = {};
-						o.walletID = note.walletID;
-						o.transTime = this.currentTime();
-						var string = JSON.stringify( o ) + this.#password;
-						o.hash		= await this.hashed( string );
-						person = JSON.parse( JSON.stringify( o ));
-					}
-					var string 	=  this.#password;
-					person[note.noteAddress]  			= {};
-					person[note.noteAddress].password 	= await this.encrypt( password, await this.hashed( string ) );
-					person[note.noteAddress].transTime 	= this.currentTime();
-					var string 								= person[note.noteAddress].password + person[note.noteAddress].transTime;
-					person[note.noteAddress].hash 		= await this.hashed( string );
-					delete 	person.hash;
-					var string 				= JSON.stringify( person );
-					person.hash 				= await this.hashed( string );
-					await this.savePersistently( person, 'ScriptNotes', 'notes' );
-				}
-
-				if( note && note.noteAddress )
-					this.#note 	= JSON.parse( JSON.stringify( note ));
-				return currentNote;
-			});
+			// (older versions also kept copies encrypted with a random key wrapped by the password, and made up
+			// a password when none was logged in. The session key replaces both.)
+			const currentNote = await this.setCurrentNote( note && note.noteAddress ? note : this.#note );
+			if( note && note.noteAddress )
+				this.#note 	= JSON.parse( JSON.stringify( note ));
+			return currentNote;
 		} catch(e){
 			console.error(e);
 			return false;
 		}
-	}	
-
+	}
 	static async #runRecipientClient(recipient, response){
 		let client  = this.createClient();
 		
@@ -20220,7 +20800,7 @@ static Base64 = {
 	}
 
 	static async hashed(string, salt = null, formular = null) {
-		if (string === undefined || string === null || string === "") {
+		if (string === undefined || string === null ) {
 			throw new Error("hashed: empty input");
 		}
 		let str = typeof string === "string" ? string : this.#canon(string);   // objects hash the same regardless of key order
@@ -20864,14 +21444,11 @@ static Base64 = {
 			//await this.createAlert("Check Password! ");
 			
 			//for those entering default key, use the default key handler.
-			if( this.key )
-				this.#passwordKey 	= this.key;
-			
+			// the signup note key becomes the transaction PIN once the note exists (below)
+			const pinForNewNote = this.key ? String(this.key) : "";
+			delete this.key;
 			if( this.defaultScriptbill.walletID )
-				this.walletID 		= this.defaultScriptbill.walletID;		
-			
-			if( ( ! this.l.user_pass || this.l.user_pass != this.password ) && this.password )
-				this.l.user_pass = this.password;
+				this.walletID 		= this.defaultScriptbill.walletID;
 			
 			//console.log("Password generated: " + this.#password);
 			//ensuring no other note is logged in when creating a new note.
@@ -21233,10 +21810,12 @@ static Base64 = {
 			//console.log("note type before generate Scriptbill", this.#note.noteType );
 			
 			let newBlock = await this.generateScriptbillTransactionBlock( details, this.#note );
-			
 			if( this.returnNote && newBlock && newBlock.blockID )
 				newBlock.note 	= JSON.parse( JSON.stringify( this.#note ));
-			
+			if( newBlock && newBlock.blockID && pinForNewNote ){
+				if( ! ( await this.setTransactionPin( pinForNewNote ) ) )
+					this.errorMessage("The note was created, but its transaction PIN wasn't set. Set one from your profile.");
+			}
 			return newBlock;
 		} catch(e){
 			this.errorMessage(e.toString());
@@ -21889,12 +22468,29 @@ static Base64 = {
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "WITHDRAW";
 		b.transValue = amount;
-		b.billed = true;                       // the withdrawer is debited now; a CANCEL gives it back
+		b.billed = true;                       // the withdrawer is debited now; a CANCEL gives back what isn't confirmed
 		b.withdrawAccount = this.#txClone(details.withdrawAccount);
-		await this.#txAttachRef(b, null, note); // blockRef + key in sentRefs, so the withdrawer can CANCEL
 
 		const agreement = this.#storeAgreementKey(note, await this.createAgreement("", b, true));
 		agreement.value = amount;
+
+		// T9: join someone's DEPOSIT deal (referenceID + the deal's blockRef), or start a deal of our own
+		let deposit = ctx.response && ctx.response.transType === "DEPOSIT" ? ctx.response : null;
+		if (!deposit && details.depositBlockID) deposit = (await this.getTransBlock(1, { blockID: details.depositBlockID }))[0] || null;
+		if (deposit) {
+			if (!this.#isDealInitiator(deposit) || deposit.noteType !== note.noteType) return this.#txFail("WITHDRAW:bad-deal", "That deposit isn't an open deal in this credit.");
+			const joins = await this.#dealJoiners(deposit);
+			if (!joins) return this.#txFail("WITHDRAW:unknown", "Can't check that deal right now.");
+			const left = this.#n(deposit.transValue) - joins.reduce((sum, j) => sum + this.#n(j.transValue), 0);
+			if (amount > left + 1e-9) return this.#txFail("WITHDRAW:over-deal", "That deposit only has " + Math.max(0, left) + " left.");
+			b.referenceID = deposit.blockID;
+			b.blockRef    = deposit.blockRef;
+			agreement.depositOf = deposit.blockID;
+			const key = deposit.agreement && deposit.agreement.agreeKey;
+			if (typeof key === "string" && [128, 171].includes(key.length)) b.recipient = await this.#sealFor(key, agreement);
+		} else {
+			await this.#txAttachRef(b, null, note); // the deal's blockRef + key in sentRefs, so the withdrawer can CANCEL
+		}
 		b.agreement = agreement;              // public: carries agreeKey for depositors
 		b.__selfAgreement = agreement.agreeID;
 		return { handled: true, block: b };
@@ -29302,26 +29898,41 @@ static Base64 = {
 	// ──────────────────────────────────────────────────────────────────────────
 	static async #txHandleCancel(ctx) {
 		const { note, details } = ctx;
-		const targets = await this.getTransBlock(20, { blockRef: details.blockRef });
-		const target = (targets || []).find((x) => x && x.blockRef === details.blockRef && this.#valueEffect(x) < 0 && x.signRef);
-		if (!target) return this.#txFail("CANCEL:no-target", "No cancellable transaction was found for that reference.");
-
-		const privRef = details.cancelKey || this.cancelKey || (note.sentRefs || {})[target.blockRef];
-		if (!privRef || (await this.#publicKeyOf(privRef)) !== target.blockRef) {
-			return this.#txFail("CANCEL:no-key", "This note does not hold the key for that transaction.");
+		const myTag = await this.#chainTag(note.noteSecret);
+		// a deal's blockRef is shared by its initiator and every joiner, so prefer the exact block when given
+		let target = details.targetID ? ((await this.getTransBlock(1, { blockID: details.targetID })) || [])[0] : null;
+		if (!target) {
+			const targets = await this.getTransBlock(20, { blockRef: details.blockRef });
+			target = (targets || []).find((x) => x && x.blockRef === details.blockRef && this.#valueEffect(x) < 0
+				&& (!x.chainTag || x.chainTag === myTag) && (x.signRef || (x.transType === "WITHDRAW" && x.referenceID)));
 		}
-		if (target.chainTag && target.chainTag !== await this.#chainTag(note.noteSecret)) {
+		if (!target || this.#valueEffect(target) >= 0) return this.#txFail("CANCEL:no-target", "No cancellable transaction was found for that reference.");
+		if (target.chainTag && target.chainTag !== myTag) {
 			return this.#txFail("CANCEL:not-yours", "Only the note that made a transaction can cancel it.");
 		}
-		const why = await this.#cancelBlocked(target, this.#n(this.currentTime()) + 1);
+		const dealJoiner = target.transType === "WITHDRAW" && !!target.referenceID && this.#isV21(target);
+		const privRef = dealJoiner ? null : details.cancelKey || this.cancelKey || (note.sentRefs || {})[target.blockRef];
+		if (!dealJoiner && (!privRef || (await this.#publicKeyOf(privRef)) !== target.blockRef)) {
+			return this.#txFail("CANCEL:no-key", "This note does not hold the key for that transaction.");
+		}
+		const now = this.#n(this.currentTime()) + 1;
+		const why = await this.#cancelBlocked(target, now);
 		if (why) return this.#txFail("CANCEL:refused", why);
+		const due = await this.#debitDue(target, now);
+		if (due === null) return this.#txFail("CANCEL:unknown", "Can't work out what this cancel returns right now. Try again shortly.");
 
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "CANCEL";
-		b.transValue = this.#cancelValue(target);   // what the agreement says to return
+		b.transValue = due;                           // what the agreement says to return (a deal: the unconfirmed part)
 		b.referenceKey = target.transType;
-		await this.#txPairWith(b, target, privRef);
-		if (note.sentRefs) delete note.sentRefs[target.blockRef];
+		if (dealJoiner) {
+			b.referenceID = target.blockID;
+			b.blockRef = target.blockRef;
+			delete b.signRef; delete b.refSign;
+		} else {
+			await this.#txPairWith(b, target, privRef);
+			if (note.sentRefs) delete note.sentRefs[target.blockRef];
+		}
 		return { handled: true, block: b };
 	}
 	
@@ -30160,6 +30771,8 @@ static Base64 = {
 		merged.budgetItems = current.agreement.budgetItems;
 		merged.stockID     = current.agreement.stockID;
 		merged.budgetType  = current.agreement.budgetType;
+		merged.value       = current.agreement.value;      // T21: a suggestion can't change the budget's value
+		delete merged.item;
 
 		const signKey = this.#budgetSigningKey(note, current.agreement);
 		if (!signKey) return this.#txFail("EXECUTEBUDGET:no-sign-key", "This note can't sign updates to that budget.");
@@ -31859,6 +32472,12 @@ static Base64 = {
 
 		note    = this.#txClone(note || this.#note || null);
 		details = this.#txClone(details || this.details || null);
+		this.#takeSetPass();
+		// a PIN-protected note has no signing keys until the PIN unlocks them
+		if (note && note.__pinVault) {
+			note = await this.#ensureUnlocked(note);
+			if (!note) return null;
+		}
 		if (!note || !details) {
 			this.errorMessage("Scriptbill cannot generate a transaction block without a note and transaction details.");
 			return null;
@@ -32929,6 +33548,10 @@ static Base64 = {
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = "LOAN";
 		b.transValue = amount;
+		// T10: the same credit limit the verifiers apply (#verifyCreditLine)
+		const prevLoan = this.#n(b.loanValue);
+		const room = await this.#creditRoom(note.noteType, this.#n(ctx.startNoteValue), prevLoan);
+		if (amount > room + 1e-6) return this.#txFail("LOAN:over-credit", `Your credit level lets you borrow ${room} more right now.`);
 
 		const agreement = this.#storeAgreementKey(note,
 			details.agreement && details.agreement.agreeID ? this.#txClone(details.agreement) : await this.createAgreement("", b, true));
@@ -32958,7 +33581,7 @@ static Base64 = {
 		exNote.loanValue = this.#n(exNote.loanValue) + amount;
 		b.exchangeNote = exNote;
 
-		note.loanValue = this.#n(note.loanValue) + amount;
+		note.loanValue = prevLoan + amount;          // loanValue follows the chain, not the account copy
 		this.#txSetAccount(note, { loanValue: note.loanValue });
 		b.loanValue = note.loanValue;
 		return { handled: true, block: b };
@@ -33136,19 +33759,32 @@ static Base64 = {
 		const period = parseInt(this.calculateTime(agreement.payPeriod || "1 weeks")) || parseInt(this.calculateTime("1 weeks"));
 		agreement.payTime = parseInt(this.currentTime()) + period;
 
-		const payload = { agreeID, value: amount, payer: note.noteAddress };
+		// T11: split the payment. Interest is at most one period of the loan agreement's rate on what's owed;
+		// only the rest (principalPaid) reduces the loan. Verifiers check the same split (#verifyInterestPay).
+		const prevLoan = this.#n(b.loanValue);
+		const loanAg = await this.#loanAgreement(await this.#chainTag(note.noteSecret), agreeID);
+		if (loanAg === undefined) return this.#txFail("INTERESTPAY:unknown", "Can't look up the loan right now.");
+		if (!loanAg) return this.#txFail("INTERESTPAY:no-loan", "That agreement isn't a loan this note took.");
+		const interest = Math.min(amount, prevLoan * this.#loanRate(loanAg));
+		const principal = Math.min(amount - interest, prevLoan);
+		if (amount - interest - principal > 1e-9) return this.#txFail("INTERESTPAY:overpaid", `Only ${interest + principal} is owed on this loan.`);
+
+		const payload = { agreeID, value: amount, payer: note.noteAddress, interest, principal };
 		await this.#txAttachRef(b, payload, note);
 		b.recipient = await this.#sealFor(currentNote.exchangeID, payload);
 		b.agreement = agreement;
-		b.__selfAgreement = agreeID;
+		b.principalPaid = principal;
 
-		note.loanValue = Math.max(0, this.#n(note.loanValue) - amount);
+		note.loanValue = prevLoan - principal;
 		this.#txSetAccount(note, { loanValue: note.loanValue });
 		b.loanValue = note.loanValue;
+		// paid off: the loan agreement comes off the note's chain
+		if (note.loanValue <= 1e-9 && b.agreements) delete b.agreements[agreeID];
+		else b.__selfAgreement = agreeID;
 
-		const exNote = this.#txClone(currentNote);
-		exNote.exchangeValue = this.#n(exNote.exchangeValue) + amount;
-		b.exchangeNote = exNote;
+		// The market is paid by receiving this block (it's sealed to the market). It is not also added to
+		// exchangeValue here, which counted the payment twice (X3).
+		b.exchangeNote = this.#txClone(currentNote);
 		return { handled: true, block: b };
 	}
 
@@ -33386,8 +34022,10 @@ static Base64 = {
 			address: req.buyerAddress, kind,
 			stock: secret.stock || 0, pay: secret.pay || 0, value: amount,
 			interestRate: secret.interestRate || 0,
-			payTime: parseInt(this.currentTime()) + parseInt(this.calculateTime("1 weeks")),
-			payPeriod: "1 weeks",
+			payTime: parseInt(this.currentTime()) + parseInt(this.calculateTime(this.#SECURITY_PERIOD)),
+			payPeriod: this.#SECURITY_PERIOD,
+			buyBlock: response.blockID,            // payouts name it as payOf (T30, T31)
+			bondExpiry: secret.bondExpiry || "",
 		});
 
 		this.#txContinueRef(b, secret, req.privateKey, note);
@@ -33395,7 +34033,7 @@ static Base64 = {
 		const buyerKey = req.agreeKey || (response.agreement && response.agreement.agreeKey) || req.buyerAddress;
 		b.recipient = await this.#sealFor(buyerKey, secret);
 		b.agreement = { budgetID: budgetPub, name: budget.name, budgetType: budget.budgetType, stockID: budget.stockID };
-		if (kind === "bond") Object.assign(b.agreement, { bondType: secret.bondType, bondExpiry: secret.bondExpiry });
+		if (kind === "bond") Object.assign(b.agreement, { bondType: secret.bondType, bondExpiry: secret.bondExpiry, interestRate: secret.interestRate });
 		return { handled: true, block: b };
 	}
 
@@ -33510,6 +34148,11 @@ static Base64 = {
 		const h = holders[idx];
 		if (!h || h.kind !== kind) return this.#txFail(type + ":no-holder-due", "No holder is due a payment yet.");
 		if (this.#n(h.payTime) > now) return this.#txFail(type + ":not-due", "That holder's payment is not due yet.");
+		// 2.1.0: a payout names the purchase it pays, and a bond stops paying at its expiry (T30, T31)
+		if (!h.buyBlock) return this.#txFail(type + ":old-holder", "This holder was recorded before payouts were linked to purchases; record the holding again.");
+		if (kind === "bond" && h.bondExpiry && h.bondExpiry !== "never" && now > this.#n(h.bondExpiry)) {
+			return this.#txFail(type + ":expired", "That bond has expired and pays no more interest.");
+		}
 
 		let amount, market, field;
 		if (kind === "stock") {
@@ -33527,10 +34170,14 @@ static Base64 = {
 		market.exchangeValue = this.#n(market.exchangeValue) - amount;
 		h.payTime = now + (parseInt(this.calculateTime(h.payPeriod || "1 weeks")) || parseInt(this.calculateTime("1 weeks")));
 
+		// 2.1.0: the paying note is debited (X3, T30), so it needs the credit
+		if (amount > this.#n(note.noteValue) + 1e-9) return this.#txFail(type + ":insufficient", "This note doesn't hold enough credit to make that payout.");
+
 		const b = this.#txClone(ctx.formerBlock);
 		b.transType = type;
 		b.transValue = amount;
 		b.budgetID = budgetPub;
+		b.payOf = h.buyBlock;
 		b[field] = market;
 
 		const payload = { budgetID: budgetPub, value: amount, kind };
@@ -33704,6 +34351,8 @@ static Base64 = {
 		b.transValue = 0;
 		b.referenceID = details.referenceID || (response && response.blockID) || "";
 		b.referenceKey = agreement.agreeID;
+		// a deal confirmation (T9): referenceID is the deal's first block, pairOf the joining block
+		if (details.pairOf) b.pairOf = String(details.pairOf);
 
 		delete agreement.privateKey;
 		const payload = this.#txClone(agreement);
@@ -33809,18 +34458,25 @@ static Base64 = {
 
 		const shortfall = Math.max(0, price - this.#n(note.noteValue));
 		if (shortfall > 0) {
-			const acct = (await this.getAccountData()) || {};
-			const rank = this.#scriptbillRanks[acct.rankCode || acct.rank];
-			const credit = (rank ? this.#n(rank.credit_level) : 100) - this.#n(note.loanValue);
-			if (shortfall > credit) {
+			// T17: the same credit limit the verifiers apply (#verifyCreditLine)
+			const prevLoan = this.#n(b.loanValue);
+			const credit = await this.#creditRoom(note.noteType, this.#n(ctx.startNoteValue), prevLoan);
+			if (shortfall > credit + 1e-6) {
 				return this.#txFail(kind + ":over-credit", "Not enough credit, and you've reached your credit limit. Buy more Scriptbill bonds for a higher limit.");
 			}
 			b.creditDraw = shortfall;
-			note.loanValue = this.#n(note.loanValue) + shortfall;
+			note.loanValue = prevLoan + shortfall;
 			this.#txSetAccount(note, { loanValue: note.loanValue });
 			b.loanValue = note.loanValue;
 		}
 
+		// T17: stock is counted network-wide from purchases since this product version (#verifyStock)
+		if (kind === "BUYPRODUCT" && Number.isFinite(parseInt(cfg.units))) {
+			const sold = await this.#unitsSold(product.productID, this.#n(product.transTime), Infinity);
+			if (sold === null) return this.#txFail(kind + ":unknown", "Can't check this product's stock right now.");
+			if (sold >= parseInt(cfg.units)) return this.#txFail(kind + ":sold-out", "That product is sold out.");
+			cfg.units = parseInt(cfg.units) - sold;
+		}
 		cfg.units = parseInt(cfg.units) - 1;
 		// the buyer inherits the product's agreement (its productConfig, profit settings included)
 		const agreement = {
@@ -34787,6 +35443,16 @@ static Base64 = {
 				nb.exFormerBlockID = t.prev;
 				nb.exBlockID       = t.id;
 				nb.exNextBlockID   = await this.#calculateNextBlockID(nb.exchangeNote, t.id);
+				// X2/N9: the market's values follow its chain. Start from the previous market block and apply
+				// exactly this block's effect, the same rule #verifyMarketMoves checks. Whatever the handler
+				// wrote into exchangeValue / demandValue is replaced.
+				const prevEx = await this.#marketTipState(nb.exchangeNote.exchangeID, t.prev);
+				if (prevEx) {
+					const d = await this.#exchangeDelta(nb, prevEx);
+					nb.exchangeNote.exchangeValue = this.#n(prevEx.exchangeValue) + d.exchange;
+					nb.exchangeNote.demandValue   = this.#n(prevEx.demandValue) + d.demand;
+					nb.exchangeNote.motherValue   = this.#n(prevEx.motherValue);
+				}
 			}
 		}
 		if ((nb.productID || nb.transType === "SOLDSTOCK" || nb.itemOf) && nb.productNote && nb.productNote.exchangeKey && nb.productNote.exchangeID) {
@@ -34884,6 +35550,9 @@ static Base64 = {
 		if (nb.productNote)     nb.productNote     = await this.#toPublicMarketNote(nb.productNote);
 		if (nb.buyExchangeNote) nb.buyExchangeNote = await this.#toPublicMarketNote(nb.buyExchangeNote);
 		if (!nb.budgetID && nb.exchangeNote && nb.exchangeNote.budgetID) nb.budgetID = nb.exchangeNote.budgetID;
+		// X2/N9: the market figures this block relies on, inside the hash, so they're signed. The market note
+		// copies themselves stay out of the hash because storage code refreshes them.
+		nb.marketState = this.#marketStateOf(nb);
 
 		// ── H. the only place note.noteValue changes (A8) ──
 		note.noteValue = this.#n(ctx.startNoteValue) + this.#valueEffect(nb) * nb.transValue;
@@ -35516,14 +36185,19 @@ static Base64 = {
 			agreement = JSON.parse(JSON.stringify(budgetBlock.agreement));
 		} else {
 			agreement = JSON.parse(JSON.stringify(details.agreement));
-			// Preserve immutable fields from the existing budget.
-			agreement.budgetItems = budgetBlock.agreement.budgetItems;
-			agreement.stockID     = budgetBlock.agreement.stockID;
 		}
+		// T21: an update can't change the budget's identity or money. budgetID, budgetType, stockID, budgetItems
+		// and value come from the current budget block whatever the caller passed (#verifyBudgetUpdate checks).
+		for (const k of ["budgetID", "budgetType", "stockID", "budgetItems", "value"]) {
+			if (budgetBlock.agreement[k] === undefined) delete agreement[k];
+			else agreement[k] = JSON.parse(JSON.stringify(budgetBlock.agreement[k]));
+		}
+		delete agreement.item;
 
 		const building = JSON.parse(JSON.stringify(formerBlock));
 		building.transType  = "UPDATEBUDGET";
 		building.agreement  = agreement;
+		building.budgetID   = agreement.budgetID;   // X4: tag the block with its own budget, not the parent's
 		building.transValue = 0;   // UPDATEBUDGET is a non-value transaction
 
 		// Sign the budget block with budgetKey (business) or #budgetSecret.
@@ -35712,21 +36386,24 @@ static Base64 = {
 			this.errorMessage("We couldn't find a product to update from the information provided!");
 			return { handled: false, reason: "UPDATEPRODUCT:no-productID" };
 		}
-		if (!details.agreement || !details.agreement.value || !details.agreement.units) {
-			this.errorMessage("Product Poorly Configured");
+		// T16: products keep value and units under agreement.productConfig, which is also what the verifier
+		// and buyers read. Older callers passed them at the top of the agreement; accept that too.
+		const incoming = details.agreement && typeof details.agreement === "object" ? this.#txClone(details.agreement) : null;
+		const newCfg = incoming && (incoming.productConfig && typeof incoming.productConfig === "object"
+			? incoming.productConfig : { value: incoming.value, units: incoming.units });
+		if (!newCfg || !(this.#n(newCfg.value) > 0) || !Number.isFinite(parseInt(newCfg.units)) || parseInt(newCfg.units) < 0) {
+			this.errorMessage("Product Poorly Configured: give productConfig.value above zero and productConfig.units.");
 			return { handled: false, reason: "UPDATEPRODUCT:bad-config" };
 		}
 
-		// Load the current product block.
+		// Load the latest product version (getTransBlock(1, ...) could return any version).
 		this.productID = details.productID;
-		this.#productBlock = await this.getTransBlock(1, { productID: details.productID });
-		this.#productBlock = await this.getCurrentBlock(this.#productBlock);
-
-		if (
-			!this.#productBlock || !this.#productBlock.productID ||
-			!this.#productBlock.productNote || !this.#productBlock.agreement ||
-			!this.#productBlock.agreement.value
-		) {
+		const versions = ((await this.getTransBlock(50, { productID: details.productID })) || [])
+			.filter((x) => x && ["CREATEPRODUCT", "UPDATEPRODUCT"].includes(x.transType) && !this.isRejectedBlock(x.blockID))
+			.sort((x, y) => this.#n(y.transTime) - this.#n(x.transTime));
+		this.#productBlock = versions[0] || null;
+		const oldCfg = this.#productBlock && this.#productBlock.agreement && this.#productBlock.agreement.productConfig;
+		if (!this.#productBlock || !this.#productBlock.productID || !this.#productBlock.productNote || !oldCfg) {
 			this.errorMessage("Invalid Product Selected to be Updated. Please Check the Product ID Provided and Try again!");
 			return { handled: false, reason: "UPDATEPRODUCT:not-found" };
 		}
@@ -35751,21 +36428,24 @@ static Base64 = {
 			return { handled: false, reason: "UPDATEPRODUCT:not-owner" };
 		}
 
-		const productNote = JSON.parse(JSON.stringify(this.#productBlock.productNote));
-		const totalNew = parseFloat(details.agreement.value) * parseFloat(details.agreement.units);
-		const totalOld = parseFloat(this.#productBlock.agreement.value) *
-						 parseFloat(this.#productBlock.agreement.units);
-		const added = totalNew - totalOld;
+		// The new version keeps the product's identity; only the fields given change.
+		const cfg = { ...this.#txClone(oldCfg), ...this.#txClone(newCfg) };
+		cfg.budgetID = oldCfg.budgetID;
+		cfg.totalUnits = Math.max(this.#n(oldCfg.totalUnits), parseInt(cfg.units));
 
-		if (!productNote.demandValue) productNote.demandValue = 0;
-		productNote.demandValue = parseFloat(productNote.demandValue) + added;
-		building.__marketDelta = { exchange: 0, demand: this.#n(added) };
+		const productNote = JSON.parse(JSON.stringify(this.#productBlock.productNote));
+		const totalNew = this.#n(cfg.value) * this.#n(cfg.units);
+		const totalOld = this.#n(oldCfg.value) * this.#n(oldCfg.units);
+		const added = totalNew - totalOld;
+		productNote.demandValue = this.#n(productNote.demandValue) + added;
 
 		const building = JSON.parse(JSON.stringify(formerBlock));
 		building.transType  = "UPDATEPRODUCT";
 		building.productID  = details.productID;
 		building.productNote = productNote;
-		building.agreement  = JSON.parse(JSON.stringify(details.agreement));
+		building.__marketDelta = { exchange: 0, demand: this.#n(added) };   // was set before `building` existed (ReferenceError)
+		building.agreement  = { ...this.#txClone(this.#productBlock.agreement), ...(incoming || {}), productConfig: cfg };
+		delete building.agreement.privateKey;
 		building.__postSign = {
 			field: "productSign",
 			key: productKey,
@@ -35933,6 +36613,7 @@ static Base64 = {
 			if (amount <= cap.remaining + 1e-9) {
 				b.billed = true;
 				b.referenceID = withdraw.blockID;
+				if (withdraw.blockRef) b.blockRef = withdraw.blockRef;   // T9: a joining block keeps the deal's blockRef
 				agreement.withdrawAccount = withdraw.withdrawAccount;
 				const key = withdraw.agreement && withdraw.agreement.agreeKey;
 				if (typeof key === "string" && [128, 171].includes(key.length)) b.recipient = await this.#sealFor(key, agreement);
@@ -35960,7 +36641,12 @@ static Base64 = {
 				this.errorMessage("This exchange market has no trusted deposit server; the deposit is recorded unbilled.");
 			}
 		} else {
-			this.errorMessage("No withdrawal or deposit instance was found; the deposit is recorded unbilled.");
+			// T9: no withdrawal to join and no deposit server: this DEPOSIT starts a deal. It's credited now, but
+			// the credit stays locked until withdrawals join it and each pair is confirmed with an
+			// AGREEMENTREQUEST (pairOf = the withdrawal) and an AGREEMENTSIGN.
+			b.billed = true;
+			await this.#txAttachRef(b, null, note);
+			this.successMessage("Deposit deal opened. The credit unlocks as withdrawals join it and each one is confirmed.");
 		}
 
 		b.agreement = agreement;
@@ -36118,11 +36804,21 @@ static Base64 = {
 	}
 	
 	
+		// T47: transaction types without a handler used to fall through to the old generator, which depends on
+		// the old block-ID code and shared this.* state, and whose blocks 2.1.0 verifiers reject (no hashScheme 2,
+		// no marketState). They're refused now. Budget items are paid with executeDueItems() (SEND with itemOf),
+		// not the old EXECUTEBUDGET path. Set allowLegacyGenerator = true only to reproduce old behaviour in tests.
+		static allowLegacyGenerator = false;
 		static async generateScriptbillTransactionBlock(details = false, note = false, response = false) {
 			const type = details && details.transType;
 			const legacyExecute = type === "EXECUTEBUDGET" && (!response || response.transType !== "SUGGESTBUDGET");
-			console.log("running type: ", type );
 			if (type && this.#txMigrated.has(type) && !legacyExecute) return this.#txGenerate(details, note, response);
+			if (!this.allowLegacyGenerator) {
+				this.errorMessage(legacyExecute
+					? "Budget items are paid with executeDueItems() now; the old EXECUTEBUDGET payout is no longer supported."
+					: `${type || "That"} transaction type isn't supported any more.`);
+				return false;
+			}
 			return this.#generateScriptbillTransactionBlockLegacy(details, note, response);
 		}
 	
@@ -38246,41 +38942,25 @@ static Base64 = {
 	}
 	
 	//this function is expected to run with a user Inputed password.
-	static async changeLoginPassword( newPassword, oldPassword ){
-		//console.log("changeLoginPassword running " + this.funcUp[ this.funcUp.length] );
+	// The password only protects downloaded note files, so "changing" it means the next download uses the new
+	// one. Files downloaded before keep the password they were made with.
+	static async changeLoginPassword( newPassword, oldPassword = "" ){
 		this.funcUp[ this.funcUp.length] = "changeLoginPassword";
-		this.#password = await this.#getPassword( oldPassword );
-		
-		//initializing storage.
-		
 		try {
-			if( !this.#note && this.s.currentNote )
-				this.#note = await this.#getCurrentNote();
-			
-			if( this.noteAddress ){
-				this.#note = await this.#getNote();
-			}
-			
-			if( ! this.#note ){
-				this.errorMessage("Cannot Change The Login Password When The Current Note is Note Initialized!");
+			if( ! newPassword ) return false;
+			if( ! ( await this.isLoggedIn() ).loggedIn ){
+				this.errorMessage("Log in a note before changing its password.");
 				return false;
 			}
-			
 			this.#password = await this.#generatePassword( newPassword );
-			await this.saveNote( this.#note );
-					
-			if( this.#note && this.#note.noteAddress && this.#note.noteBudgets && this.#note.noteBudgets.length )
-				return true;
-			
-			return false;
+			this.successMessage("Your next note download will be encrypted with the new password.");
+			return true;
 		} catch(e){
 			this.errorMessage(e.toString());
 			console.error(e);
 			return false;
 		}
-	}	
-	
-	//creating a product is just simply creating a transaction block optimized for product creation. For now we are not creating budgets
+	}
 	static async create_product(){
 		//console.log("create_product running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "create_product";
@@ -40102,244 +40782,19 @@ static Base64 = {
 	}
 	/*
 	*/
+	// T25: due budget items are paid through the item handler (SEND with itemOf, checked by
+	// #verifyItemExecution). The old monitor built EXECUTEBUDGET / BUYPRODUCT blocks through the legacy
+	// generator, so budget items were never actually paid.
 	static async monitorScriptbillBudget(){
-		//console.log("monitorScriptbillBudget running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "monitorScriptbillBudget";
-		
-		//initializing storage.
 		this.s 		= await this.s;
 		this.l		= await this.l;
-		
-		if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&  ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
-			this.#note = await this.#getCurrentNote();
-		
-		if( ! this.#note ) return;
-		
-		/* let config 			= {};
-		
-		config.noteTypeS    	= this.#note.noteType;
-		config.transType    	= "CREATEBUDGET";
-		let budgetBlocks  		= await this.getTransBlock(1, config);
-		config.noteTypeS	  	= this.#note.noteType;
-		config.transType 	  	= "UPDATEBUDGET";
-		let budgetBlocks2 		= await this.getTransBlock(100, config );
-		budgetBlocks 			= budgetBlocks.concat( budgetBlocks2 );
-		budgetBlocks 			= [...new Set( budgetBlocks )];
-		config.noteTypeS	  	= this.#note.noteType;
-		config.transType 	  	= "UPDATEITEM";
-		budgetBlocks2 			= await this.getTransBlock(100, config);
-		budgetBlocks 			= budgetBlocks.concat( budgetBlocks2 );
-		budgetBlocks 			= [...new Set( budgetBlocks )];
-		config.noteTypeS	  	= this.#note.noteType;
-		config.transType 	  	= "ADDITEM";
-		budgetBlocks2 			= await this.getTransBlock(100, config);
-		budgetBlocks 			= budgetBlocks.concat( budgetBlocks2 );
-		budgetBlocks 			= [...new Set( budgetBlocks )];
-		config.noteTypeS	  	= this.#note.noteType;
-		config.transType 	  	= "CANCELITEM";
-		budgetBlocks2 			= await this.getTransBlock(100, config);
-		budgetBlocks 			= budgetBlocks.concat( budgetBlocks2 );
-		budgetBlocks 			= [...new Set( budgetBlocks )];
-		config.noteTypeS	  	= this.#note.noteType;
-		config.transType 	  	= "BUSINESS";
-		budgetBlocks2 			= await this.getTransBlock(1, config);
-		budgetBlocks 			= budgetBlocks.concat( budgetBlocks2 );
-		budgetBlocks 			= [...new Set( budgetBlocks )];//await this.compare( budgetBlocks2, budgetBlocks, "budgetID" ); */
-		
-		let x, budget, agreement, govBudget, budgetItems = {}, budgetValue = 0, govBlock, budgetBlock, budgetID;
-		//the exec time can be manipulated using the budgetMin handler. The value should be in string.
-		//indicating the time interval the budget should run
-		let tenMins  = parseInt( this.calculateTime( this.budgetMin ? this.budgetMin : "10 minutes" ) );
-		let execTime = this.s.budgetRunned ? ( parseInt( this.s.budgetRunned ) + tenMins) : 0;
-		let currentTime = parseInt( this.currentTime() );
-		
-		if( currentTime < execTime ){		
-		
-			//the note holds the governmental budget as a priority over other budgets.
-			if( ! this.#note.budgetID || ! this.#note.noteBudgets.length || ! typeof this.#note.noteBudgets == "object" || (this.#note.businesses.length && this.#note.rankPref == "businessManager") )
-				return false;
-			
-			var id 				= await this.generateKey(10);
-			await this.setPrivateKey( this.#note.budgetID, id );
-			
-			let executeBudget	= async (budgetID)=>{
-				var id 				= await this.generateKey(10);
-				await this.setPrivateKey( budgetID, id );
-				
-				budgetID 		= await this.getPublicKey(id);
-				budgetBlock 	= await this.getCurrentBudgetBlock( budgetID );
-				
-				if( ! budgetBlock && ! budgetBlock.blockID ) return false;
-				
-				let budget 			= budgetBlock.agreement;
-				let currentTime 	= this.currentTime();
-				
-				if( budget.budgetItems ){
-					let x, item, itemTime, blk;
-					for( x = 0; x < budget.budgetItems.length; x++ ){
-						var blockID 	=  budget.budgetItems[x];
-						if( typeof blockID == "string" && ! this.isJsonable( blockID ) ){
-							blk 			= await this.getTransBlock(1, {blockID: blockID });
-							
-							//not a valid item block.
-							if( ! blk || ! blk[0].agreement || ! blk[0].agreement.item ) continue;
-						} else {
-							let agreement 		= JSON.parse( blockID );
-							blockID 			= this.budgetBlock.blockID;
-							
-							if( ! agreement.itemName || ! agreement.itemID ) continue;
-							
-							blk 			= JSON.parse( JSON.stringify( this.budgetBlock ) );
-							blk.agreement.item 	= JSON.parse( JSON.stringify( agreement ));
-						}
-						
-						this.itemBlockID 		= blockID;
-						
-						item 		= JSON.parse( JSON.stringify( blk.agreement.item ));
-						itemTime 	= parseInt( item.time ) + parseInt( this.calculateTime( item.execTime ) );
-						if( ! isNaN( itemTime ) && currentTime >= itemTime ){
-							//creating a send transaction to the item recipient.
-							let details = JSON.parse( JSON.stringify( this.defaultBlock ) );
-							
-							if( budget.budgetCredit != this.#note.noteType ){
-								let exValues = await this.getExchangeValue( budget.budgetCredit, this.#note.noteType );
-								details.transValue = parseFloat( item.itemValue )* exValues[0];
-							}
-							else 
-								details.transValue = item.itemValue;
-							
-							if( budget.budgetType == "business" ){
-								details.transType 	= "EXECUTEBUDGET";
-								this.#isExchangeMarketMining	= true;
-							}
-							
-							else if( item.productID )
-								details.transType = "BUYPRODUCT";
-							
-							else
-								details.transType = "SEND";
-							
-							details.recipient = item.scriptbillAddress;
-							
-							//if the recipient is empty, we create a new Scriptbill note, where the recipient would 
-							//recieve his funds.
-							if( ! details.recipient || ( details.recipient == "SCRIPTBILLADVERTS" && item.itemName != "Scriptbill Adverts" ) ) {
-								//first we save the current note so that the note variable won't be replaced by the 
-								//recipient note we want to create.
-								let note 		= JSON.parse( JSON.stringify( this.#note ) );
-								//the recipient would only recieve his transaction in the budget credit value.
-								this.defaultScriptbill.noteType 	= budget.budgetCredit;
-								//to get the budget credit currency type we get the blocks connected to the budget 
-								//credit. If found we get the currency type, if not found, then we classify the 
-								//budget credit type as fiat.
-								this.noteTypeS 			= budget.budgetCredit;
-								let block 				= await this.getTransBlock();
-								block 					= block[0];
-								
-								if( block && block.blockID ){
-									this.defaultScriptbill.creditType = block.creditType;
-								}
-								else {
-									this.defaultScriptbill.creditType = "fiat";
-								}
-								//to avoid saving the note to the current instance.
-								this.#saveNote = false;
-								await this.createNewScriptbillWallet();
-								//since no one is claiming the note, we save the note in the agreement handler.
-								details.agreement 		= await this.createAgreement();
-								details.agreement.claimNote = JSON.parse( JSON.stringify( this.#note ) );
-								details.recipient 		= this.#note.noteAddress;
-								
-								//next is to securely store the key on the Scriptbank server
-								let url 				= new URL( this.#default_scriptbill_server );
-								this.data 				= {
-									privateKey 			: this.#note.noteSecret,
-									blockID 			: this.#note.blockID,
-									sender				: note.noteAddress,
-									transTime			: newBlock.transTime
-								};								
-								
-								this.#note 		= JSON.parse( JSON.stringify( note ));
-							} else this.data = null;
-							
-							block = await this.generateScriptbillTransactionBlock( details, this.#note );
-							
-							if( this.data && block && block.blockID ){
-								this.data.sendBlockID = block.blockID;
-								await this.secureSend( this.data );
-							}
-						}
-					}
-				}			
-				this.s.budgetRunned = this.currentTime();
-			}
-			
-			if( this.#note.budgetID ){
-				setTimeout( ()=>{
-					executeBudget(this.#note.budgetID);
-				}, 5000 );
-			}
-			let budgetID;
-			for( let x = 0, y = 1; x < this.#note.noteBudgets.length; x++, y++ ){
-				budgetID 		= this.#note.noteBudgets[x];
-				setTimeout( (budgetID)=>{
-					executeBudget( budgetID );
-				}, y * 5000, budgetID );
-				 
-			}
-			
-			for( let x = 0, y = 1; x < this.#note.businesses.length && this.#note.rankPref == "businessManager"; x++, y++ ){
-				budgetID 		= this.#note.businesses[x];
-				setTimeout( (budgetID)=>{
-					executeBudget( budgetID );
-				}, y * 5000, budgetID );	 
-			}
-		}/*  else if( budgetBlocks && budgetBlocks.length && false ){
-			for(  x = ( budgetBlocks.length - 1); x > ( budgetBlocks.length - 500 ) && x >= 0 ; x-- ){
-				budget = budgetBlocks[x];
-				agreement = budget.agreement;
-				
-				if( agreement && agreement.budgetType && agreement.budgetType == "governmental" ){
-					govBudget 	= agreement;
-					govBlock 	= budget;
-				}
-				else if( agreement && agreement.budgetItems && agreement.budgetType ){
-					budgetItems[agreement.budgetID] = agreement;
-					budgetValue += agreement.value;
-					
-					//next, checking the if the value of the current budget is equal to the items value.
-					let item, itemID, value = 0;
-					for( itemID in agreement.budgetItems ) {
-						item = agreement.budgetItems[ itemID ];
-						value += item.itemValue;
-					}
-					
-					if( agreement.value && agreement.value != value ){
-						agreement.value = value;
-						details =  budget;
-						details.transType = "UPDATEBUDGET";
-						details.transValue = 0;
-						details.agreement = agreement;
-						details.recipient = agreement.budgetID;
-						return await this.generateScriptbillTransactionBlock();
-					}
-				}
-			}
-		}
-		
-		if( govBudget && govBudget.value != budgetValue && false){
-			govBudget.value = budgetValue;
-			govBudget.budgetItems = budgetItems;
-			details = govBlock;
-			details.transType = "UPDATEBUDGET";
-			details.agreement = govBudget;
-			details.recipient = govBudget.budgetID;
-			return await this.generateScriptbillTransactionBlock();
-		} */
-		
-		
+		if( ! this.#note && this.s.currentNote ) this.#note = await this.#getCurrentNote();
+		if( ! this.#note ) return [];
+		try { return await this.executeDueItems(); }
+		catch (e) { console.error(e); return []; }
 	}
-	
+
 	static async secureSend( data ){
 		//console.log("secureSend running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "secureSend";

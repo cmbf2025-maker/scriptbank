@@ -8,6 +8,10 @@ const EXCHANGEKEY   = "niBWZ4PXNw1-GqQN8xu-AXI8e1JHeYeLk5M9HsYU__djtWOU9Ck20fjAp
 const PAYSTACK 		= "U2FsdGVkX1/aB92iUoE5yJL8k0QUC66au2mDzETIoUSH2THHVCBGA/Qbp1G15DTnudBCAv6KCKa2vxuH3Z/CXfN9dfb4JIEpL1hZwo3vPA0vaVdE0tzwTCVzVtRVXXfiBYVrgNOY7yrfeUA1wVSKplgUVmrs/hFfcvvwaQ==";
 const PWQ = "businessAY1234@#";
 const SERVER 		= Scriptbill.getDefaultServer();
+// Login detection (scriptbill.js 2.1.0). The note is stored encrypted with a session key that lives in
+// IndexedDB; the password is never stored. Put the active user's encrypted note back into this tab before any
+// page code reads Scriptbill.s.currentNote. Whether it can actually be opened is checked further down.
+Scriptbill.restoreSessionSync();
 let loginUrl 		= window.location.origin + '/login';
 let qrcodeUrl 		= window.location.origin + '/scan-qrcode';
 let signupUrl 		= window.location.origin + '/signup';
@@ -1281,7 +1285,7 @@ let profitID = setInterval( async function(){
 					url.searchParams.set( 'product_key', Scriptbill.hashed() ); */
 					Scriptbill.string 	= note.noteAddress;
 					if( chunked2[r] )
-						await Scriptbill.getData(['product_block', 'product_save', 'product_key'], [config.recipient, chunked2[r], Scriptbill.hashed()], url.href );
+						await Scriptbill.getData(['product_block', 'product_save', 'product_key'], [config.recipient, chunked2[r], await Scriptbill.hashed( Scriptbill.string )], url.href );
 				}
 								
 				url.search = "";
@@ -1295,7 +1299,7 @@ let profitID = setInterval( async function(){
 				url.searchParams.set( 'product_save', 'STOPPED' );				
 				url.searchParams.set( 'product_key', Scriptbill.hashed() ); */
 				Scriptbill.string 	= note.noteAddress;
-				await Scriptbill.getData(['product_block', 'product_save', 'product_key'], [config.recipient, 'STOPPED', Scriptbill.hashed()], url.href );
+				await Scriptbill.getData(['product_block', 'product_save', 'product_key'], [config.recipient, 'STOPPED', await Scriptbill.hashed( Scriptbill.string )], url.href );
 				sharingData[x].lastTime 		=  data.transTime;		
 				Scriptbill.l.profitSharingData 	= JSON.stringify( sharingData );
 			}
@@ -1522,64 +1526,36 @@ else if( ! location.href.includes( loginUrl ) && ! location.href.includes( signu
 	
 } 
 
-if( ( ! Scriptbill.s.currentNote || ! Scriptbill.isJsonable( Scriptbill.s.currentNote ) ) && Scriptbill.l.currentNote )
-	Scriptbill.s.currentNote = Scriptbill.l.currentNote;
-
-if( ! Scriptbill.l.user_pass && Scriptbill.s.user_pass )
-	Scriptbill.l.user_pass 		= Scriptbill.s.user_pass;
-
-if(  Scriptbill.s.currentNote && Scriptbill.isJsonable( Scriptbill.s.currentNote ) )
-	Scriptbill.l.currentNote = Scriptbill.s.currentNote;
-
-if( ! Scriptbill.s.user_pass && Scriptbill.l.user_pass )
-	Scriptbill.s.user_pass 		= Scriptbill.l.user_pass;
-
-
-setInterval( async ()=>{
-	if( ( ! Scriptbill.s.currentNote || ! Scriptbill.isJsonable( Scriptbill.s.currentNote ) ) && Scriptbill.l.currentNote && Scriptbill.isJsonable( Scriptbill.l.currentNote ) )
-		Scriptbill.s.currentNote = Scriptbill.l.currentNote;
-	
-	if( ! Scriptbill.l.user_pass && Scriptbill.s.user_pass )
-		Scriptbill.l.user_pass 		= Scriptbill.s.user_pass;
-	
-	if( Scriptbill.isJsonable( Scriptbill.l.currentNote ) && Scriptbill.isJsonable( Scriptbill.s.currentNote ) && Scriptbill.Base64.encode( Scriptbill.l.currentNote ) != Scriptbill.Base64.encode( Scriptbill.s.currentNote ) && ! Scriptbill.s.isWaitingTransBlock ){
-		let note1 		= JSON.parse( Scriptbill.l.currentNote );
-		let note2 		= JSON.parse( Scriptbill.s.currentNote );
-		Scriptbill.s.isWaitingTransBlock = "TRUE";
-		let block1 		= await Scriptbill.getTransBlock( 1, {blockID: note1.blockID});
-		let block2 		= await Scriptbill.getTransBlock( 1, {blockID: note2.blockID});
-		
-		if( block1[0].blockID == block2[0].nextBlockID || block1[0].formerBlockID == block2[0].blockID ){
-			Scriptbill.s.currentNote 	= Scriptbill.l.currentNote;
-		}
-		delete Scriptbill.s.isWaitingTransBlock;
+// Older versions kept the password in localStorage (user_pass) next to the note (currentNote). Move such a
+// session to the new format once, then forget the password.
+(async ()=>{
+	const oldPass = Scriptbill.l.user_pass || Scriptbill.s.user_pass;
+	const oldNote = Scriptbill.l.currentNote || Scriptbill.s.currentNote;
+	if( oldPass && oldNote && ! ( await Scriptbill.isLoggedIn() ).loggedIn ){
+		const moved = await Scriptbill.migrateLegacySession( oldPass, oldNote );
+		if( moved ) Scriptbill.restoreSessionSync();
 	}
-	
-	if( Scriptbill.s.currentNote && Scriptbill.isJsonable( Scriptbill.s.currentNote ) )
-		Scriptbill.l.currentNote = Scriptbill.s.currentNote;
-	
-	if( ! Scriptbill.s.user_pass && Scriptbill.l.user_pass )
-		Scriptbill.s.user_pass 		= Scriptbill.l.user_pass;
-	
-	if( ! Scriptbill.s.user_pass && ! Scriptbill.l.user_pass && ! ( location.href.includes( loginUrl ) || location.href.includes( signupUrl ) ) ){
-		if( Scriptbill.l.currentNote && ! Scriptbill.s.isWaitingPassword ){
-			Scriptbill.s.isWaitingPassword = "true";
-			Scriptbill.s.user_pass = await Scriptbill.createPrompt("Please enter your current note password to continue using this note", "");
-			delete Scriptbill.s.isWaitingPassword;
-			
-			if( Scriptbill.s.user_pass.length ){
-				Scriptbill.l.user_pass = Scriptbill.s.user_pass;
-				location.reload();
-			}
-		} 
-		else if( ! Scriptbill.s.isWaitingPassword ){
-			//alert("going to login ");
+	delete Scriptbill.l.user_pass;
+	delete Scriptbill.s.user_pass;
+	delete Scriptbill.s.user_input;
+	delete Scriptbill.l.currentNote;
+	delete Scriptbill.l.checkNote;
+	delete localStorage.checkNote;
+	Object.keys( localStorage ).filter( k => k.endsWith( "_user_pass" ) ).forEach( k => localStorage.removeItem( k ) );
+
+	// a note that can't be opened on this device (logged out, or the key was cleared) isn't logged in
+	const state = await Scriptbill.resumeSession();
+	if( ! state.loggedIn && Scriptbill.s.currentNote ){
+		delete Scriptbill.s.currentNote;
+		if( ! location.href.includes( loginUrl ) && ! location.href.includes( signupUrl ) )
 			location.href = loginUrl;
-		}
 	}
-	
-	//console.log( Scriptbill.s.currentNote, Scriptbill.currentTime() );
-}, 1000 );
+})();
+
+// keep this tab on the newest copy of the note (another tab may have made a transaction)
+setInterval( ()=>{
+	Scriptbill.restoreSessionSync();
+}, 2000 );
 
 //last public key: rBCnns4pVux6ynf
 if( Scriptbill.s.currentNote && Scriptbill.isJsonable( Scriptbill.s.currentNote ) && location.href.includes( loginUrl ) ) {
@@ -1589,42 +1565,26 @@ if( Scriptbill.s.currentNote && Scriptbill.isJsonable( Scriptbill.s.currentNote 
 	 
 	if( logOut == null )
 		location.href = dashboardUrl;
-	
-	//console.log("downloading note!!!");
+	// only log out when asked to (?loggout); otherwise the redirect above is all that should happen
+	else {
 	let welcome 	= document.getElementById("welcomeMes");
 	let desc 		= document.getElementById("welcomeDesc");
 	
 	welcome.innerHTML	=	'Your Scriptbill Note is Downloading...';
 	desc.innerHTML		=	'please do not close this browser window until your Scriptbill Note has finish downloading. Thanks...';
 	
-	let note = JSON.parse( Scriptbill.s.currentNote );
-	if( Scriptbill.s.user_pass != "" ){
-		let pass = CryptoJS.MD5( Scriptbill.s.user_pass ).toString( CryptoJS.enc.Base64 );
-		Scriptbill.pass = pass;
-		Scriptbill.donotDownload = true;	
-		Scriptbill.download_note( note.noteAddress ).then( async bool =>{
-			
-				if( bool ){
-					welcome.innerHTML 	= "Log Out Successful...";
-					desc.innerHTML 		= "The Scriptbill Network Misses Your Presence...Login Your Note Again to Manage Your Scriptbill Account By Simply Uploading the Scriptbill Note File Securely Downloaded To Your Device Each Time You Log Out with Your Account Password. Your Scriptbill Account is Securely Wired With Your Scriptbill Note File and No one Else, Not Even Scriptbank can Control Your Account Until You Log In Again. We are Expecting Your Return...";
-					delete Scriptbill.s.currentNote;
-					
-					delete Scriptbill.s.uploadedNote;
-					
-					delete Scriptbill.s.user_pass;
-					delete Scriptbill.s.uploaded;
-					delete Scriptbill.l.uploaded;
-					
-					delete Scriptbill.l.currentNote;			
-					delete Scriptbill.l.uploadedNote;
-					//chrome.storage.session.remove("currentNote");
-				}
-				else {
-					welcome.innerHTML 	= "Error Downloading Note...";
-					desc.innerHTML		= Scriptbill.error['download_note'];
-				}
-			});
-		
+	// Logging out downloads the note encrypted with a password you type now (twice), then forgets it on this
+	// device. Nothing is stored that could open it again without that file and password.
+	Scriptbill.logout().then( async loggedOut =>{
+		if( loggedOut ){
+			welcome.innerHTML 	= "Log Out Successful...";
+			desc.innerHTML 		= "The Scriptbill Network Misses Your Presence...Login Your Note Again to Manage Your Scriptbill Account By Simply Uploading the Scriptbill Note File Securely Downloaded to Your Device.";
+		}
+		else {
+			welcome.innerHTML 	= "Not Logged Out...";
+			desc.innerHTML		= "Your note wasn't downloaded, so it's still logged in on this device. " + ( Scriptbill.error && Scriptbill.error['download_note'] ? Scriptbill.error['download_note'] : "" );
+		}
+	});
 	}
 	removeLoadingDiv()
 }
@@ -1744,29 +1704,9 @@ if( isForm != undefined ) {
 	submitBtn.setAttribute("disabled", "disabled");
 	
 	passButton.onclick = async function(){
-		if( noteAddTxt.value == "" ){
-			await Scriptbill.createAlert( "Note Address Field Can't Be Empty");
-			return;
-		}
-		
-		if( userNameTxt.value == "" ){
-			await Scriptbill.createAlert("User Name Can't Be Empty");
-			return;
-		}
-		
-		if( ! Scriptbill.l[ noteAddTxt.value.toLowerCase().replace('-', '_' ) + '_user_pass' ] ) {
-			await Scriptbill.createAlert("Can't Find Your Note's Password On This Device ");
-			return;
-		}
-		
-		let pass 	= Scriptbill.decrypt( Scriptbill.l[ noteAddTxt.value.toLowerCase().replace('-', '_' ) + '_user_pass' ], userNameTxt.value );
-		
-		if( pass ){
-			await Scriptbill.createAlert( "Retrieved Password for this note " + noteAddTxt.value + " is: " + pass + " You Can Use it Now For Your Login" );
-		} else {
-			await Scriptbill.createAlert("Couldn't Retrieve Password!");
-		}
-			
+		// Passwords are never stored on this device any more, so they can't be shown again. The password is
+		// only used to open your downloaded note file.
+		await Scriptbill.createAlert("For your safety, note passwords aren't stored on this device, so they can't be retrieved. Use the password you chose when you downloaded your note file.");
 	}
 	
 	clickUpload.onclick = async function(){
@@ -1789,7 +1729,6 @@ if( isForm != undefined ) {
 						if( file ){
 							let text 	= await file.text();
 							Scriptbill.s.uploadedNote 	= text;
-							Scriptbill.s.user_input 	= password;
 							Scriptbill.l.uploadedNote   = text;
 							Scriptbill.s.noteAddress 	= noteAddress.value;
 							isFound 					= true;
@@ -1839,7 +1778,6 @@ if( isForm != undefined ) {
 				try {
 					//make an ajax request to ensure
 					Scriptbill.s.uploadedNote = result;
-					Scriptbill.s.user_input 	= password;
 					Scriptbill.l.uploadedNote   = result;
 					Scriptbill.s.noteAddress 	= noteAddress.value;
 				} catch( e ){
@@ -1871,10 +1809,8 @@ if( isForm != undefined ) {
 							}
 						}
 						Scriptbill.s.noteAddress 	= noteAddress.value;
-						Scriptbill.s.user_input 	= password;
 					} else {
 						Scriptbill.s.uploadedNote = result;
-						Scriptbill.s.user_input 	= password;
 						Scriptbill.l.uploadedNote   = result;
 						Scriptbill.s.noteAddress 	= noteAddress.value;
 					}
@@ -1884,23 +1820,13 @@ if( isForm != undefined ) {
 		
 		noteAddress.oninput = async function(e){
 			if( ! this.value.includes("@") && ! this.value.indexOf("+") == 0 ){
-				let currentNote = Scriptbill.s.checkCurrentNote;
-				
-				if( ! currentNote )
-					currentNote = await Scriptbill.getDataPersistently( "currentNote", "userNotes", false );
-				
-				if( currentNote && Scriptbill.isJsonable( currentNote ) ){
-					Scriptbill.s.checkCurrentNote = currentNote;
-					currentNote 		= JSON.parse( currentNote );
-					
-					if(  this.value.length > 3 && currentNote.noteAddress.includes( this.value ) ){
-						submitBtn.innerText 	= "Current Note Found!";
-						
-						if( currentNote.noteAddress == this.value ){
-							submitBtn.removeAttribute("disabled");
-							submitBtn.innerText = "Login Now";
-							submitBtn.setAttribute("currentNote", Scriptbill.Base64.encode( JSON.stringify( currentNote )));
-						}
+				// already logged in with this note on this device? then there's nothing to upload
+				const loginState = await Scriptbill.isLoggedIn();
+				if( this.value.length > 3 && loginState.loggedIn && loginState.noteAddress.includes( this.value ) ){
+					submitBtn.innerText 	= "Already Logged In";
+					if( loginState.noteAddress == this.value ){
+						setTimeout( ()=>{ location.href = dashboardUrl; }, 1000 );
+						return;
 					}
 				}
 				let binary = await Scriptbill.getDataPersistently( this.value, 'userNotes', false );//juV9iw43qMWkGv3i2bGxBAE8tWrbDVSBcgahmNLD73tx9j9WBDwWiRo1yEGIgbMBgxVK2hKcAyn8c4O6j09nNo3twr3Bp7c_J9bLCBhuDIKkOGAUDEg9RvmI-CciA0l8R818NkqDeCC4NORUfr9Q5F_DDbbtQpAcroNDs0jPRvc
@@ -1921,7 +1847,9 @@ if( isForm != undefined ) {
 		
 		submitBtn.addEventListener("click", async function(e){
 			e.preventDefault();
-			Scriptbill.password 		= user_pass.value;
+			// the username is this note's session barrier on this device: everything it stores is filed under it,
+			// and it's remembered so it isn't asked again. It isn't secret.
+			Scriptbill.setActiveUser( userNameTxt && userNameTxt.value ? userNameTxt.value : Scriptbill.getActiveUser() );
 			Scriptbill.noteAddress 		= noteAddress.value;
 			/* Scriptbill.loginUserDetails().then( currentNote =>{
 				//console.log( currentNote );
@@ -1944,12 +1872,10 @@ if( isForm != undefined ) {
 			//this indicate that the user is trying to login a splitted note
 			if( noteAddress.value.includes("@") || noteAddress.value.indexOf("+") == 0 ){
 				var string 				= noteAddress.value + user_pass.value;
-				let pass 				= Scriptbill.hashed( string );
-				console.log("rep: ", noteAddress.value, "key: ", user_pass.value, "result: ", pass );
-				//await Scriptbill.createAlert(" Inside " +  user_pass.value );
+				let pass 				= await Scriptbill.hashed( string );
 				Scriptbill.set_pass 	= pass;
 				noteAddress.value 		= "";
-				let decrypted = Scriptbill.decrypt( Scriptbill.s.uploadedNote, pass );
+				let decrypted = await Scriptbill.decrypt( Scriptbill.s.uploadedNote, pass );
 				//rep:  +2349079179547 key:  ThisisDkey result:  Zsr9iw/SW3g1SUi7Y7sqmq0Wlg5XPMHQKrG5Eu8qbOw=
 				if( decrypted && Scriptbill.isJsonable( decrypted )){
 					let block = JSON.parse( decrypted );
@@ -1958,7 +1884,7 @@ if( isForm != undefined ) {
 						Scriptbill.defaultScriptbill.noteType = block.noteType;
 						let agreement, newBlock;
 						if( block.recipient ){
-							agreement 		= Scriptbill.decrypt( block.recipient, pass );
+							agreement 		= await Scriptbill.decrypt( block.recipient, pass );
 							
 							if( agreement && Scriptbill.isJsonable( agreement )){
 								agreement 		= JSON.parse( agreement );
@@ -1971,7 +1897,7 @@ if( isForm != undefined ) {
 						if( ! agreement || ! agreement.note || ! agreement.note.noteAddress || ! agreement.note.noteValue == block.transValue ){
 
 							Scriptbill.password 	= await Scriptbill.createPrompt("Create A Password for Your New Note:", "");
-							Scriptbill.key 			= await Scriptbill.createPrompt("Add a Note Key to your Note!");
+							Scriptbill.key 			= await Scriptbill.createPrompt("Add a transaction PIN to your note (at least 6 characters, letters make it stronger). You'll enter it to approve payments.");
 							this.innerText 			= "Creating Note...";
 							newBlock 				= await Scriptbill.createNewScriptbillWallet();
 						} else {
@@ -1993,13 +1919,14 @@ if( isForm != undefined ) {
 									this.innerText			= "No Current Note...";
 								setTimeout( async ()=>{
 									this.innerText 				= "Merging Note...";
-									Scriptbill.mergeNote  		= JSON.parse( JSON.stringify( Scriptbill.defaultScriptbill ) );
-									Scriptbill.mergeNote.noteValue 		= block.transValue;
+									// mergeNoted, not mergeNote: assigning mergeNote replaced the library's mergeNote() method
+									Scriptbill.mergeNoted  		= JSON.parse( JSON.stringify( Scriptbill.defaultScriptbill ) );
+									Scriptbill.mergeNoted.noteValue 		= block.transValue;
 									Scriptbill.details.transType 	= "MERGE";
 									Scriptbill.details.transValue 	= block.transValue;
 									Scriptbill.set_pass 			= pass;
 									Scriptbill.details.recipient 	= Scriptbill.set_pass;
-									Scriptbill.mergeNote.block 		= JSON.parse( JSON.stringify( block ));
+									Scriptbill.mergeNoted.block 		= JSON.parse( JSON.stringify( block ));
 									
 									let note 		= false;
 									
@@ -2060,8 +1987,12 @@ if( isForm != undefined ) {
 					}, 10000 );
 				}
 			} else {
-				let checkNote = this.getAttribute("currentNote");
-				
+				if( ( await Scriptbill.isLoggedIn() ).loggedIn ){
+					this.innerText = "Already Logged In";
+					setTimeout( ()=>{ location.href = dashboardUrl; }, 1000 );
+					return;
+				}
+				let checkNote = false;   // (old shortcut that logged in from the stored copy with the typed password)
 				if( checkNote ){
 					Scriptbill.s.currentNote = Scriptbill.Base64.decode( checkNote );
 					
@@ -2074,8 +2005,7 @@ if( isForm != undefined ) {
 						return;
 					}
 					
-					Scriptbill.l.user_pass = user_pass.value;
-					Scriptbill.s.user_pass = user_pass.value;
+
 					Scriptbill.donotDownload = true;
 					this.innerText 			= "Saving Binary...";
 					
@@ -2095,32 +2025,10 @@ if( isForm != undefined ) {
 				Scriptbill.init( "", noteAddress.value, user_pass.value, Scriptbill.s.uploadedNote ? Scriptbill.s.uploadedNote: Scriptbill.binary ).then( currentNote =>{
 					
 									
-					if( currentNote && currentNote.noteAddress /*&& Scriptbill.s.currentNote.includes("walletID") */ ){
-						//await Scriptbill.createAlert( currentNote.blockID );
-						try {
-							if( ! Scriptbill.s.currentNote || ! Scriptbill.isJsonable( Scriptbill.s.currentNote ) )
-								Scriptbill.s.currentNote 	= JSON.stringify( currentNote );
-							
-							Scriptbill.l.currentNote 		= JSON.stringify( currentNote );
-							localStorage.checkNote 			= JSON.stringify( currentNote );
-						} catch(e){
-							Scriptbill.s.clear();
-							Scriptbill.l.clear();
-							
-							if( ! Scriptbill.s.currentNote || ! Scriptbill.isJsonable( Scriptbill.s.currentNote ) )
-								Scriptbill.s.currentNote 	= JSON.stringify( currentNote );
-							
-							Scriptbill.l.currentNote 		= JSON.stringify( currentNote );
-							localStorage.checkNote 			= JSON.stringify( currentNote );
-							
-						}
-						
-						
-						if( currentNote.accountData && currentNote.accountData.userName ){
-							Scriptbill.l[ currentNote.noteAddress.toLowerCase().replace('-', '_' ) + '_user_pass' ] = Scriptbill.encrypt( user_pass.value, currentNote.accountData.userName );
-						}
-						
-						
+					if( currentNote && currentNote.noteAddress ){
+						// the library has stored the note encrypted with this device's session key; no copies here,
+						// and the password isn't kept
+						user_pass.value 	= "";
 						this.innerText = "Login Successful";
 						setTimeout(()=>{
 							location.href = dashboardUrl;						
@@ -2196,9 +2104,9 @@ function handle_mergers(){
 		}
 		
 		Scriptbill.string 			= Scriptbill.s.userNameID + Scriptbill.s.passWordID;
-		Scriptbill.set_pass		 	= Scriptbill.hashed();
+		Scriptbill.set_pass		 	= await Scriptbill.hashed( Scriptbill.string );
 		
-		let decrypted = Scriptbill.decrypt( Scriptbill.s.noteDataID, Scriptbill.set_pass );
+		let decrypted = await Scriptbill.decrypt( Scriptbill.s.noteDataID, Scriptbill.set_pass );
 		
 		if( ! decrypted || ! Scriptbill.isJsonable( decrypted )){
 			await Scriptbill.createAlert("Couldn't Decrypt Block. Seem You Entered the Wrong Password");
@@ -2208,12 +2116,13 @@ function handle_mergers(){
 		let block 					= JSON.parse( decrypted );
 		
 		this.innerText 				= "Merging Note...";
-		Scriptbill.mergeNote  		= JSON.parse( JSON.stringify( Scriptbill.defaultScriptbill ) );
-		Scriptbill.mergeNote.noteValue 		= block.transValue;
+		// mergeNoted, not mergeNote: assigning mergeNote replaced the library's mergeNote() method
+		Scriptbill.mergeNoted  		= JSON.parse( JSON.stringify( Scriptbill.defaultScriptbill ) );
+		Scriptbill.mergeNoted.noteValue 		= block.transValue;
 		Scriptbill.details.transType 	= "MERGE";
 		Scriptbill.details.transValue 	= block.transValue;
 		Scriptbill.details.recipient 	= Scriptbill.set_pass;
-		Scriptbill.mergeNote.block 		= JSON.parse( JSON.stringify( block ));
+		Scriptbill.mergeNoted.block 		= JSON.parse( JSON.stringify( block ));
 		newBlock = await Scriptbill.generateScriptbillTransactionBlock( Scriptbill.details );
 		//console.log("newBlock ", newBlock, JSON.stringify( newBlock ));
 		//await Scriptbill.createAlert("check new block");
@@ -2346,13 +2255,13 @@ if( location.href.includes( signupUrl ) ){
 		
 		this.innerText 				= " Please Wait...";
 		this.setAttribute("disabled", "disabled");
-		Scriptbill.string 			= address.value + email.value  + Scriptbill.currentTime();
-		let privKey 				= btoa( await Scriptbill.hashed() );
+		// hashed() needs its input passed in (it used to read Scriptbill.string, and now throws without one)
+		let privKey 				= btoa( await Scriptbill.hashed( address.value + email.value + Scriptbill.currentTime() ) );
 		let note 					= Scriptbill.defaultScriptbill;
 		Scriptbill.seedin 			= privKey;
 		note.noteType 				= prefCur.value + "CRD";
 		note.creditType 			= "fiat";
-		Scriptbill.string 			= email.value + userName.value;
+		const walletSeed 			= email.value + userName.value;
 		
 		if( Scriptbill.l.personal ) {
 			let personal 	= JSON.parse( Scriptbill.l.personal );
@@ -2363,7 +2272,7 @@ if( location.href.includes( signupUrl ) ){
 				note.walletID 		= walletID.value;
 			}
 		} else {
-			note.walletID				= walletID.value ? walletID.value : btoa( await Scriptbill.hashed() ).slice( 0, 40 );
+			note.walletID				= walletID.value ? walletID.value : btoa( await Scriptbill.hashed( walletSeed ) ).slice( 0, 40 );
 		}
 		
 		
@@ -2371,6 +2280,15 @@ if( location.href.includes( signupUrl ) ){
 			setAccountData( this, fullName.value, userName.value, email.value, phoneNum.value, address.value, country.value );
 		} else {	
 			
+			// the note key is the transaction PIN: at least 6 characters, entered to approve payments
+			if( key.value && key.value.length < 6 ){
+				await Scriptbill.createAlert("Your note key (transaction PIN) needs at least 6 characters. Letters make it much stronger.");
+				this.innerText = "Sign Up";
+				this.removeAttribute("disabled");
+				return;
+			}
+			// file everything this note stores under its username on this device
+			Scriptbill.setActiveUser( userName.value );
 			Scriptbill.password 	 	= pass.value;
 			Scriptbill.key 				= key.value;
 			
@@ -2414,7 +2332,8 @@ if( location.href.includes( signupUrl ) ){
 										note = currentNote;
 									
 									//recovery
-									Scriptbill.l[ note.noteAddress.toLowerCase().replace('-', '_' ) + '_user_pass' ] = Scriptbill.encrypt( pass.value, userName.value );
+									// (the password used to be stored here, encrypted with the username)
+									pass.value = "";
 									if( seedChar.value	&& seedChar.value == "SCRIPTBANKBUSINESSMANAGEMENT4CMBF" && ! Scriptbill.l.isBusinessManagerWallet ){
 										this.innerText = "Creating Bond...";
 										setTimeout( async ()=>{
@@ -2428,7 +2347,7 @@ if( location.href.includes( signupUrl ) ){
 														Scriptbill.download_note();
 														setTimeout(()=>{
 															this.innerText = "Logging In...";
-															Scriptbill.s.currentNote = currentNote;
+															if( currentNote && typeof currentNote == "object" ) Scriptbill.s.currentNote = JSON.stringify( currentNote );
 															setAccountData( this, fullName.value, userName.value, email.value, phoneNum.value, address.value );
 														}, 1000);
 													}, 1000 );
@@ -7520,7 +7439,7 @@ if( location.href.includes( requestConfirm )){
 			Scriptbill.details.transType 	= "CREDIT";
 			Scriptbill.details.transValue 	= value;
 			Scriptbill.string 				= config.recipient;
-			Scriptbill.details.recipient 	= Scriptbill.hashed();
+			Scriptbill.details.recipient 	= await Scriptbill.hashed( Scriptbill.string );
 			let date 						= new Date( config.agreementExpiry );
 			Scriptbill.details.agreement 	= await Scriptbill.createAgreement();
 			Scriptbill.details.agreement.ExecTime = date.getTime();
@@ -9412,7 +9331,8 @@ if( location.href.includes( sellProduct )){
 						
 		fetch("/currencies.json").then( resp =>{ return resp.json(); } ).then( async result =>{
 			if(! note.budgetID ){
-				if( ! note.businesses || ! note.businesses.length || note.rankPref != "businessManager")
+				// the stored note shows how many businesses it runs (businessCount), not their keys
+				if( ! note.businessCount || note.rankPref != "businessManager")
 				await Scriptbill.createAlert(`You need a running Scriptbank Budget to create a Product in the Scriptbank Network`);
 
 				if( note.rankPref != "businessManager" )
@@ -9959,7 +9879,7 @@ if( location.href.includes( sellProduct )){
 						Scriptbill.details.agreement.bank 		= sendConfig.bank;
 					}
 					Scriptbill.string 					= sendConfig.storeName + sendConfig.storeAddress;
-					Scriptbill.details.agreement.storeID 	= Scriptbill.hashed();
+					Scriptbill.details.agreement.storeID 	= await Scriptbill.hashed( Scriptbill.string );
 					
 					if( sendConfig.productImgURL )
 						Scriptbill.details.agreement.productIMG = sendConfig.productImgURL;
@@ -12626,23 +12546,25 @@ if( location.href.includes( sendConfirm ) ){
 					if( details ){
 						this.innerText 			= "Product Host Gotten...";
 						let productNote 		= JSON.parse( JSON.stringify( details ) );
-						//save the current user password,
-						Scriptbill.l.currentPassword = Scriptbill.l.user_pass;
-						Scriptbill.s.currentPassword = Scriptbill.s.user_pass;
-						Scriptbill.l.user_pass 		 = productNote.password;
-						Scriptbill.s.user_pass 	 = productNote.password;
+						// The product host note is created under its own username on this device, so it doesn't replace
+						// the user's logged-in note (each username has its own session key). Switched back below.
+						const hostPassword = productNote.password;
 						delete productNote.password;
-						
+						const returnUser = Scriptbill.getActiveUser();
+						const backToUser = async ()=>{
+							Scriptbill.setActiveUser( returnUser );
+							delete Scriptbill.s.currentNote;
+							Scriptbill.restoreSessionSync();
+							await Scriptbill.resumeSession();
+						};
 						if( ! productNote.noteAddress ){
-							Scriptbill.password 		= Scriptbill.l.user_pass;
+							Scriptbill.setActiveUser( "host_" + String( config.recipient ).replace(/^https?:\/\//, "").replace(/[^a-zA-Z0-9.]/g, "_") );
+							delete Scriptbill.s.currentNote;
+							Scriptbill.password 		= hostPassword;
 							Scriptbill.defaultScriptbill = JSON.parse( JSON.stringify( productNote ) );
 							Scriptbill.returnNote 	= true;
-							Scriptbill.s.noteProcessing = Scriptbill.s.currentNote;
-							delete Scriptbill.s.currentNote;
-							delete Scriptbill.l.currentNote;
 							await Scriptbill.createNewScriptbillWallet().then( async ( block )=>{
-								
-									if( ! block || ! block.note ) return;
+								if( ! block || ! block.note ){ await backToUser(); return; }
 								
 								this.innerText 			= "Product Host Created Successfully...";
 								
@@ -12700,7 +12622,7 @@ if( location.href.includes( sendConfirm ) ){
 																
 								url.search 				= "";
 								productNote 			= JSON.parse( JSON.stringify( block.note ));
-								productNote.password 	= Scriptbill.l.user_pass;
+
 								productNote 			= Scriptbill.Base64.encode( JSON.stringify( block.note ) );
 								productNote 			= Scriptbill.chunk_data( productNote );
 								let y, key = await Scriptbill.generateKey(15);							
@@ -12775,10 +12697,7 @@ if( location.href.includes( sendConfirm ) ){
 									if( num )
 										num = await Scriptbill.getData(["product_block", "product_save", "product_key"], [ config.recipient, "STOPPED", key ], url.href );
 									
-									Scriptbill.s.currentNote = Scriptbill.s.noteProcessing;
-									Scriptbill.l.currentNote = Scriptbill.s.noteProcessing;
-									Scriptbill.s.user_pass = Scriptbill.s.currentPassword;
-									Scriptbill.l.user_pass = Scriptbill.s.currentPassword;
+									await backToUser();
 									
 									setTimeout( async ()=>{
 										if( num )
@@ -12788,10 +12707,7 @@ if( location.href.includes( sendConfirm ) ){
 										location.reload();
 									}, 2000 );
 								} else {
-									Scriptbill.s.currentNote = Scriptbill.s.noteProcessing;
-									Scriptbill.l.currentNote = Scriptbill.s.noteProcessing;
-									Scriptbill.s.user_pass = Scriptbill.s.currentPassword;
-									Scriptbill.l.user_pass = Scriptbill.s.currentPassword;
+									await backToUser();
 									this.innerText 	= "Error Creating Product...";
 									if( document.querySelector("#error") ){
 										var errors = JSON.parse( Scriptbill.isJsonable( Scriptbill.s.eMessages ) ? Scriptbill.s.eMessages : "{}" );
@@ -12833,17 +12749,8 @@ if( location.href.includes( sendConfirm ) ){
 				else if( budget.blockID ){
 					this.innerText = "Purchasing Product...";
 					//first of all return the user data to its place
-					if( Scriptbill.l.currentPassword ){
-						Scriptbill.l.user_pass = Scriptbill.l.currentPassword;
-						Scriptbill.s.user_pass = Scriptbill.s.currentPassword;
-						delete Scriptbill.l.currentPassword;
-						delete Scriptbill.s.currentPassword;
-					}
-					
-					if( Scriptbill.l.currentNote ){
-						Scriptbill.s.currentNote = Scriptbill.l.currentNote;
-						delete Scriptbill.l.currentNote;
-					}
+					delete Scriptbill.l.currentPassword;      // left by older versions
+					delete Scriptbill.s.currentPassword;
 					
 					if( created ){
 						budget 	= JSON.parse( JSON.stringify( created ));
@@ -13210,12 +13117,9 @@ if( location.href.includes( sendConfirm ) ){
 				
 				var string 						= config.recipient + transKey;
 				config.transKey 				= transKey;
-				let recipient 					= Scriptbill.hashed( string );
-				let pass 						= Scriptbill.l.user_pass;
+				let recipient 					= await Scriptbill.hashed( string );
 				Scriptbill.splitPersistently 	= recipient;
-				console.log( "rep: ", config.recipient, "key: ", transKey, "result: ", recipient );
 				Scriptbill.splitNote( config.value, recipient ).then( async splitted =>{
-					Scriptbill.l.user_pass 		= pass;
 					if( splitted ){
 						Scriptbill.s.splittedNote = splitted;
 						config.block 				= JSON.parse( JSON.stringify( Scriptbill.splitted.block ));
@@ -17630,7 +17534,7 @@ setTimeout( async ()=>{
 		details.transValue 	= 0;
 		details.agreement 	= "";
 		//because it succesfully decrypted the result.
-		return await this.generateScriptbillTransactionBlock(details);
+		return await Scriptbill.generateScriptbillTransactionBlock(details);
 	
 	}
 	
@@ -17655,7 +17559,7 @@ setTimeout( async ()=>{
 		details.transValue 	= 0;
 		details.agreement 	= "";
 		//because it succesfully decrypted the result.
-		return await this.generateScriptbillTransactionBlock(details);
+		return await Scriptbill.generateScriptbillTransactionBlock(details);
 	}
 
 	
@@ -17802,6 +17706,3 @@ async function billAccountCard(amount,card, note, email = "info@scriptbank.top")
 		}
 	}
 }
-
-
-   
