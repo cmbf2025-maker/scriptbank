@@ -20800,7 +20800,7 @@ static Base64 = {
 	}
 
 	static async hashed(string, salt = null, formular = null) {
-		if (string === undefined || string === null ) {
+		if (string === undefined || string === null || string === "") {
 			throw new Error("hashed: empty input");
 		}
 		let str = typeof string === "string" ? string : this.#canon(string);   // objects hash the same regardless of key order
