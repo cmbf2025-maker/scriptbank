@@ -5328,6 +5328,20 @@ WITH CHECK (
 		if (this.#isRSAPrivate(b) || this.#isECDSAKey(b)) return this.#publicKeyOf(b);
 		return b || null;
 	}
+	// Same idea as #budgetPubOf but for an array of budget/business keys: derives the public form of
+	// whichever entries are still private, and passes already-public entries through untouched. Safe to
+	// call whether the note is unlocked (private keys) or locked (header already holds public keys).
+	static async #pubKeysOf(arr) {
+		if (!Array.isArray(arr) || !arr.length) return [];
+		const out = [];
+		for (const k of arr) {
+			try {
+				if (this.#isRSAPrivate(k) || this.#isECDSAKey(k)) out.push(await this.#publicKeyOf(k));
+				else if (k) out.push(k);
+			} catch (_) {}
+		}
+		return out;
+	}
 	static async #budgetGenesis(budgetPub) {
 		const r = await this.getTransBlock(1, { budgetID: budgetPub, transType: "CREATEBUDGET" });
 		return (r && r[0] && r[0].blockID) ? r[0] : null;
@@ -5895,6 +5909,13 @@ WITH CHECK (
 		header.businessCount = Array.isArray(note.businesses) ? note.businesses.length : 0;
 		header.budgetID = "";
 		try { if (note.budgetID) header.budgetID = (await this.#budgetPubOf(note)) || ""; } catch (_) {}
+		// noteBudgets/businesses hold private keys when unlocked, but the business manager UI needs to list
+		// which budgets/businesses a note holds even while locked, so the header carries the public form of
+		// each too (same idea as budgetID above). Only the private originals, sealed below, can ever sign.
+		header.noteBudgets = [];
+		try { header.noteBudgets = await this.#pubKeysOf(note.noteBudgets); } catch (_) {}
+		header.businesses = [];
+		try { header.businesses = await this.#pubKeysOf(note.businesses); } catch (_) {}
 		if (note.pinSalt) {
 			header.pinSet = true;
 			secret.pinSalt = note.pinSalt;
@@ -5919,7 +5940,7 @@ WITH CHECK (
 		const secret = await this.#openKey(key, record.vault);
 		if (!secret) return null;
 		const note = {};
-		for (const [k, v] of Object.entries(record)) if (!["vault", "vaultV", "pinSet", "businessCount", "budgetID"].includes(k)) note[k] = v;
+		for (const [k, v] of Object.entries(record)) if (!["vault", "vaultV", "pinSet", "businessCount", "budgetID", "noteBudgets", "businesses"].includes(k)) note[k] = v;
 		const pinVault = secret.pinVault;
 		delete secret.pinVault;
 		Object.assign(note, secret);
@@ -5929,9 +5950,13 @@ WITH CHECK (
 			else {
 				note.__pinVault = pinVault;
 				if (record.budgetID) note.budgetID = record.budgetID;   // public key only, while locked
+				if (Array.isArray(record.noteBudgets)) note.noteBudgets = record.noteBudgets;   // public keys only, while locked
+				if (Array.isArray(record.businesses)) note.businesses = record.businesses;       // public keys only, while locked
 			}
-		} else if (record.budgetID && !note.budgetID) {
-			note.budgetID = record.budgetID;
+		} else {
+			if (record.budgetID && !note.budgetID) note.budgetID = record.budgetID;
+			if (Array.isArray(record.noteBudgets) && !note.noteBudgets) note.noteBudgets = record.noteBudgets;
+			if (Array.isArray(record.businesses) && !note.businesses) note.businesses = record.businesses;
 		}
 		return note;
 	}
@@ -6411,7 +6436,7 @@ WITH CHECK (
 		if (wanted) {
 			const first = await this.#earliestBudgetForStock(wanted);
 			if (!first) return wanted;
-			if (note && note.budgetID && first.budgetID === await this.#publicKeyOf(note.budgetID)) return wanted; // ours → update path
+			if (note && note.budgetID && first.budgetID === await this.#budgetPubOf(note)) return wanted; // ours → update path
 			this.errorMessage(`Credit ${wanted} already exists (block ${first.blockID}). Choose another code.`);
 			return false;
 		}
@@ -8045,14 +8070,16 @@ WITH CHECK (
 		}
 		
 		if( this.#note.businesses && this.#note.businesses.length ){
-			
-			let note_bizes = JSON.parse( JSON.stringify( this.#note.businesses ));
+
+			// businesses is a lookup here, not a signing operation: the header carries the public form of
+			// every entry regardless of lock state, so #pubKeysOf covers both a locked note (already public)
+			// and an unlocked one (derives the public form from each private key) without needing the PIN.
+			// (previously this was "for (let budgetID in note_bizes)", which iterates array INDICES, not
+			// the keys themselves, so setPrivateKey was being handed "0", "1", ... instead of a real key.)
+			let note_bizes = await this.#pubKeysOf( this.#note.businesses );
 			let bizzes 		= [], budget;
 
-			for( let budgetID in note_bizes){
-				let ids 	= await this.generateKey(10);
-				await this.setPrivateKey(budgetID, ids );
-				budgetID 	= await this.getPublicKey(ids);
+			for( let budgetID of note_bizes){
 				budget 		= await this.getTransBlock(10, {
 					budgetID,
 					transType : "UPDATEBUDGET",
@@ -9410,8 +9437,14 @@ WITH CHECK (
 				
 				if( ( this.s.currentNote.length > 3000000 || s.length > 4500000 ) ||  this.splitPersistently ){
 					this.#note 		= await this.#getCurrentNote();
+					// this moves real noteBudgets/profitKeys/agreements private keys into the split-off note,
+					// not just looking them up, so it needs the actual unlocked data, not the public placeholders.
+					if( this.#note && this.#note.__pinVault ){
+						this.#note = await this.#ensureUnlocked( this.#note );
+						if( ! this.#note ) return false;
+					}
 					let note 		= JSON.parse( JSON.stringify( this.defaultScriptbill ) );
-					
+
 					if( this.#note.noteBudgets.length > 1 && ! this.splitPersistently ){
 						note.noteBudgets 	= this.#note.noteBudgets.splice( 0, Math.round( this.#note.noteBudgets.length / 2 ) );
 					}
@@ -10639,31 +10672,26 @@ static Base64 = {
 		this.funcUp[ this.funcUp.length] = "getNoteBudgets";
 		if( ! this.#note )
 			return null;
-		
+
+		// noteBudgets is a lookup here, not a signing operation: the header now carries the public form of
+		// every entry regardless of lock state, so this no longer needs the PIN. #pubKeysOf is safe either
+		// way (locked note: already public; unlocked note: derives the public form from each private key).
 		try {
-			let budgets = this.#note.noteBudgets;
-			
+			let budgets = await this.#pubKeysOf( this.#note.noteBudgets );
+
 			if( ! budgets || ! budgets.length )
 				return null;
-			
-			//console.log( JSON.stringify( this.#note ) );
-			return null;
-					
-			if( typeof budgets == 'string' && ! this.isJsonable( budgets ) ) return null;		
-			
-			let x, privKey, budgetID, results = [], budget;
+
+			let x, budgetID, results = [], budget;
 			for( x = 0; x < budgets.length; x++ ){
-				privKey = budgets[x];
-				var id 				= await this.generateKey(10);
-				await this.setPrivateKey( privKey, id );
-				budgetID 		= await this.getPublicKey(id);
+				budgetID 	= budgets[x];
 				budget 			= await this.getCurrentBudgetBlock( budgetID );
-				
-				if( budget.agreement ){					
-					result.push( budget );
+
+				if( budget.agreement ){
+					results.push( budget );
 				}
 			}
-			
+
 			return results;
 		} catch(e){
 			this.errorMessage(e.toString());
@@ -20800,8 +20828,8 @@ static Base64 = {
 	}
 
 	static async hashed(string, salt = null, formular = null) {
-		if (string === undefined || string === null || string === "") {
-			throw new Error("hashed: empty input");
+		if (string === undefined || string === null) {
+			throw new Error("hashed: no input given");
 		}
 		let str = typeof string === "string" ? string : this.#canon(string);   // objects hash the same regardless of key order
 
@@ -38978,8 +39006,13 @@ static Base64 = {
 					
 			if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 				this.#note = await this.#getCurrentNote();
-			
-			
+
+			// budgetID is a signing field; ask for the PIN before using it as a key.
+			if( this.#note && this.#note.__pinVault ){
+				this.#note = await this.#ensureUnlocked( this.#note );
+				if( ! this.#note ) return null;
+			}
+
 			if( ! this.productConfig.totalUnits || this.productConfig.totalUnits < this.productConfig.units )
 				this.productConfig.totalUnits = this.productConfig.units;
 
@@ -39447,8 +39480,14 @@ static Base64 = {
 	static async employScriptbillWorker( budgetID, workerNote ){
 		//console.log("employScriptbillWorker running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "employScriptbillWorker";
-		if( ! this.#note || ! this.#note.noteBugdets  || ! this.#note.noteBudgets.length || ! this.#note.noteBudgets.includes( budgetID ) ) return false;
-		
+		if( !this.#note && this.s.currentNote )
+			this.#note = await this.#getCurrentNote();
+		if( this.#note && this.#note.__pinVault ){
+			this.#note = await this.#ensureUnlocked( this.#note );
+		}
+		// was "noteBugdets" (typo) above, which is always undefined and made this always return false
+		if( ! this.#note || ! this.#note.noteBudgets  || ! this.#note.noteBudgets.length || ! this.#note.noteBudgets.includes( budgetID ) ) return false;
+
 		this.budgetID = budgetID;
 		let budgetBlock = await this.getTransBlock();
 		budgetBlock 	= budgetBlock[ budgetBlock.length - 1 ];
@@ -39592,11 +39631,17 @@ static Base64 = {
 		console.log(`Inside create item`)		
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-		
+
 		if( ! this.#note ) return false;
+		// noteBudgets/budgetID are signing fields; if the note is PIN-locked they're not on this.#note yet.
+		if( this.#note.__pinVault ) {
+			this.#note = await this.#ensureUnlocked( this.#note );
+			if( ! this.#note ) return false;
+		}
 		console.log("note 1");
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length || ! this.#note.budgetID ){
 			this.errorMessage("Only notes that has budgets can update an Item on a budget");
+			return false;
 		}
 		console.log("note 2");
 		
@@ -39743,11 +39788,18 @@ static Base64 = {
 				
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-		
+
+		if( ! this.#note ) return false;
+		if( this.#note.__pinVault ) {
+			this.#note = await this.#ensureUnlocked( this.#note );
+			if( ! this.#note ) return false;
+		}
+
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length ){
 			this.errorMessage("Only notes that has budgets can update an Item on a budget");
+			return false;
 		}
-		
+
 		this.#budgetSecret 			= false;
 		
 		for( let x = 0; x < this.#note.noteBudgets.length; x++ ){
@@ -39805,11 +39857,18 @@ static Base64 = {
 				
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-		
+
+		if( ! this.#note ) return false;
+		if( this.#note.__pinVault ) {
+			this.#note = await this.#ensureUnlocked( this.#note );
+			if( ! this.#note ) return false;
+		}
+
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length ){
 			this.errorMessage("Only notes that has budgets can remove an Item on a budget");
+			return false;
 		}
-		
+
 		this.#budgetSecret 			= false;
 		
 		for( let x = 0; x < this.#note.noteBudgets.length; x++ ){
@@ -39887,10 +39946,18 @@ static Base64 = {
 					
 			if( ! this.#note && this.s.currentNote )
 				this.#note = await this.#getCurrentNote();
-			
+
+			// below this point note.noteBudgets gets setPrivateKey'd directly (to check whether an existing
+			// budget matches budgetConfig.budgetID) and a fresh private budgetID may get pushed onto it for a
+			// governmental budget — both need the real keys, not the locked note's public placeholders.
+			if( ! note && this.#note && this.#note.__pinVault ){
+				this.#note = await this.#ensureUnlocked( this.#note );
+				if( ! this.#note ) return false;
+			}
+
 			if( ! note && this.#note )
 				note 		= JSON.parse( JSON.stringify( this.#note ));
-			
+
 			//////alert(" Create Budget Running");
 			
 			let testType 	= note.noteType.slice( 0, note.noteType.lastIndexOf("CRD"));
@@ -40203,15 +40270,15 @@ static Base64 = {
 			if( ! this.#note && this.s.currentNote ){
 				this.#note = await this.#getCurrentNote();
 			}
-			
+
 			if( ! this.#note || ! this.#note.budgetID ){
 				return false;
-			}		
-			var id 				= await this.generateKey(10);
-			await this.setPrivateKey( this.#note.budgetID, id );
-			let budgetID 		= await this.getPublicKey(id);
+			}
+			// this only looks the budget up (to see if there's anything to invest in), it doesn't sign
+			// anything here, so the public form is enough; no need to ask for the PIN for a background check.
+			let budgetID 		= await this.#budgetPubOf( this.#note );
 			let budgetBlock 	= await this.getCurrentBudgetBlock( budgetID );
-			
+
 			if( ! budgetBlock || ! budgetBlock.agreement || ! budgetBlock.agreement.budgetType )
 				return;
 			
@@ -40308,15 +40375,17 @@ static Base64 = {
 			this.#note = await this.#getCurrentNote();
 		
 		if( ! this.#note || ! this.#note.budgetID ) return false;
-		
-		this.budgetID = this.#note.budgetID;
+
+		// this looks blocks up by their (public) budgetID, not by signing with it, so always use the
+		// public form here even if the note happens to be unlocked and holding the private key.
+		this.budgetID = await this.#budgetPubOf( this.#note );
 		let budgetBlocks = await this.getTransBlock();
-		
+
 		if( ! budgetBlocks.length ) {
 			this.errorMessage("No Budget Block(s) is Found. Create a Budget and Try again ");
 			return false;
 		}
-		
+
 		return budgetBlocks;
 	}
 	
@@ -40328,20 +40397,22 @@ static Base64 = {
 		let response = JSON.parse( JSON.stringify( this.response ) );
 		
 		//get the budget ID of the current stock to know if the current product block belongs to the current budget.
-		this.budgetID 	= this.#note.budgetID;
+		// these are lookups by the budget's public ID, not signing, so always resolve to the public form.
+		let budgetPubID = await this.#budgetPubOf( this.#note );
+		this.budgetID 	= budgetPubID;
 		let budgetBlock	= await this.getTransBlock();
-		
+
 		//this may show that the current budget have been updated by the note that created this
 		//budget, so we check the update budget transaction.
 		if( ! budgetBlock.length ){
-			this.budgetID 	= this.#note.budgetID;			
+			this.budgetID 	= budgetPubID;
 			this.transType 	= "UPDATEBUDGET";
 			budgetBlock		= await this.getTransBlock();
 			
 			//this shows that the budget is not existence in the netowrk so we abort the
 			//transaction.
 			if( ! budgetBlock.length ) {
-				this.errorMessage( "This Stock note with budget ID: " + this.#note.budgetID + " appears to be invalid! Budget Associated with the stock was not found. Please contact the company you bought this stock from for assistance."); 
+				this.errorMessage( "This Stock note with budget ID: " + budgetPubID + " appears to be invalid! Budget Associated with the stock was not found. Please contact the company you bought this stock from for assistance.");
 				return false;
 			}
 			else {
@@ -40483,7 +40554,12 @@ static Base64 = {
 		
 		if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 			this.#note = await this.#getCurrentNote();
-		
+
+		if( this.#note && this.#note.__pinVault ){
+			this.#note = await this.#ensureUnlocked( this.#note );
+			if( ! this.#note ) return false;
+		}
+
 		if( ! this.#note || this.#note.noteType.lastIndexOf( "STK" ) != ( this.#note.noteType.length - 3 ) ) {
 			this.errorMessage("Only Scriptbill Stock Note Can Sell a Scriptbill Stock");
 			return false;
@@ -40504,9 +40580,9 @@ static Base64 = {
 			return false;
 		}
 		
-		this.budgetID 		= this.#note.budgetID;
+		this.budgetID 		= await this.#budgetPubOf( this.#note );   // lookup, not signing: always the public form
 		let budgetBlocks  	= await this.getTransBlock();
-				
+
 		if( ! budgetBlocks.length && ! budgetBlocks[0].agreement && ! budgetBlocks[0].agreement.value ){
 			this.errorMessage("Your Stock note doesn't Appear to Be Valid. No Budget Block Was Found Associated With The Budget ID on this Note!");
 			return false;
@@ -40712,7 +40788,12 @@ static Base64 = {
 		
 		if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 			this.#note = await this.#getCurrentNote();
-		
+
+		if( this.#note && this.#note.__pinVault ){
+			this.#note = await this.#ensureUnlocked( this.#note );
+			if( ! this.#note ) return false;
+		}
+
 		if( ! this.#note || await this.testNoteType( "BND", this.#note ) ) return false;
 		
 		if( this.#note.noteValue < bondValue ){
