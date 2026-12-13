@@ -8091,6 +8091,17 @@ WITH CHECK (
 				const sec = await this.#openKey( key, prev.vault );
 				if( sec && sec.pinVault ) note.__pinVault = sec.pinVault;
 			}
+			// PIN-protected but arriving with its real signing data already in hand (a freshly decrypted
+			// upload logging in for the first time on this device, or any other caller handing over an
+			// unwrapped note) and no PIN unlocked yet this session: #packNote can't seal the vault without
+			// the PIN, so ask for it once, here, rather than leaving every caller to hit the lock error.
+			if( note.pinSalt && ! this.#pinKey && ! note.__pinVault && Object.prototype.hasOwnProperty.call( note, "noteSecret" ) ){
+				const pin = this.alertDetails ? await this.createPrompt("Enter your transaction PIN to finish saving this note", "") : "";
+				if( pin ){
+					this.#pinKey 	= await this.#pinKeyFrom( pin, note.pinSalt );
+					this.#pinUntil 	= Date.now() + this.#PIN_UNLOCK_MS;
+				}
+			}
 			if( ! key || ( prev && prev.noteAddress && prev.noteAddress !== note.noteAddress ) ) key = await this.#vaultKeyCreate( user );
 			const record = await this.#packNote( note, key );
 			const text = JSON.stringify( record );

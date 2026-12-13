@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1.0, shrink-to-fit=no">
+<link href="/images/icon512x512.png" rel="icon" />
+<title>Scriptbank - Stock Exchange</title>
+<meta name="description" content="Buy and sell Scriptbill business stock, track valuation and dividends.">
+<meta name="author" content="scriptbank.com.ng">
+
+<!-- Web Fonts
+============================================= -->
+<link rel='stylesheet' href='https://fonts.googleapis.com/css?family=Rubik:300,300i,400,400i,500,500i,700,700i,900,900i' type='text/css'>
+
+<!-- Stylesheet
+============================================= -->
+<link rel="stylesheet" type="text/css" href="/vendor/bootstrap/css/bootstrap.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/font-awesome/css/all.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/bootstrap-select/css/bootstrap-select.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/currency-flags/css/currency-flags.min.css" />
+<link rel="stylesheet" type="text/css" href="/css/stylesheet.css" />
+<link rel="stylesheet" type="text/css" href="/css/css.css" />
+
+<style>
+  .ticker-up   { color: #10b981; }
+  .ticker-down { color: #ef4444; }
+  .stat-card .text-9 { font-size: 1.9rem; }
+  .skeleton { opacity: .5; }
+  #marketBody tr, #dividendBody tr { cursor: default; }
+</style>
+</head>
+<body>
+
+<!-- Preloader -->
+<div id="preloader"><div data-loader="circle-side"></div></div>
+<!-- Preloader End -->
+
+<!-- Document Wrapper
+============================================= -->
+<div id="main-wrapper">
+  <!-- Header
+  ============================================= -->
+  <header id="header">
+    <div class="container">
+      <div class="header-row">
+        <div class="header-column justify-content-start">
+          <div class="logo"> <a class="d-flex" href="/index" title="Scriptbill Cryptonote"><img src="/images/scriptbankLogo2.png" alt="Scriptbank" /></a> </div>
+          <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#header-nav"> <span></span> <span></span> <span></span> </button>
+          <nav class="primary-menu navbar navbar-expand-lg">
+            <div id="header-nav" class="collapse navbar-collapse">
+              <ul class="navbar-nav mr-auto">
+                <li><a href="/dashboard">Dashboard</a></li>
+                <li><a href="/transactions">Transactions</a></li>
+                <li><a href="stock-market.html" class="text-primary">Stock Exchange</a></li>
+                <li><a href="credit-exchange.html">Credit Exchange</a></li>
+                <li><a href="/help">Help</a></li>
+                <li><a href="/login?loggout=TRUE">Logout</a></li>
+              </ul>
+            </div>
+          </nav>
+        </div>
+        <div class="header-column justify-content-end">
+          <nav class="login-signup navbar navbar-expand">
+            <ul class="navbar-nav">
+              <li><a href="/profile">Settings</a> </li>
+              <li class="align-items-center h-auto ml-sm-3"><a class="btn btn-outline-primary shadow-none d-none d-sm-block" href="/login?loggout=TRUE">Sign out</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </header>
+  <!-- Header End -->
+
+  <!-- Content
+  ============================================= -->
+  <div id="content" class="py-4">
+    <div class="container">
+
+      <!-- note: nothing here is proven yet. This page shows every number as "a note controlling this budget's
+           private key says the valuation is X" - it doesn't itself attest to that. Validation lives in the
+           block-acceptance pipeline (witnesses, #validWitness, etc.) the same as any other block. -->
+
+      <div class="row">
+        <!-- Left Panel
+        ============================================= -->
+        <aside class="col-lg-3">
+
+          <!-- Your Position -->
+          <div class="bg-light shadow-sm rounded text-center p-3 mb-4 stat-card" style="position:relative;">
+            <div class="text-17 text-light my-3"><i class="fas fa-chart-pie"></i></div>
+            <h3 class="text-9 font-weight-400" id="myStockValue">--.--</h3>
+            <p class="mb-2 text-muted opacity-8" id="myStockLabel">Your Stock Position</p>
+            <hr class="mx-n3">
+            <p class="text-muted small mb-0">Rate held: <span id="myStockRate">--</span></p>
+            <p class="text-muted small">Budget: <span id="myStockBudget">--</span></p>
+          </div>
+
+          <!-- Sell your stock (only shown when the logged-in note is a stock (*STK) note) -->
+          <div class="bg-light shadow-sm rounded p-3 mb-4" id="sellCard" style="display:none;">
+            <h5 class="mb-3"><i class="fas fa-tag"></i> Sell Your Stock</h5>
+            <p class="text-muted small">Stock rate is a fraction of what you hold - 1 means all of it, 0.25 means a quarter.</p>
+            <div class="form-group">
+              <label for="sellRate">Rate to sell (0 - 1)</label>
+              <input type="number" min="0" max="1" step="0.01" class="form-control" id="sellRate" placeholder="e.g. 0.5">
+            </div>
+            <div class="form-group">
+              <label for="sellAsk">Asking price (total credit for that rate)</label>
+              <input type="number" min="0" class="form-control" id="sellAsk" placeholder="e.g. 50000">
+            </div>
+            <button class="btn btn-primary btn-block" id="placeSellBtn">List SELLSTOCK Order</button>
+            <div id="sellResult" class="small mt-2"></div>
+          </div>
+
+          <!-- Market lookup -->
+          <div class="bg-light shadow-sm rounded p-3 mb-4">
+            <h5 class="mb-3"><i class="fas fa-search"></i> Look Up a Stock</h5>
+            <div class="form-group">
+              <label for="lookupBudgetID">Business Budget ID</label>
+              <input type="text" class="form-control" id="lookupBudgetID" placeholder="Paste a budgetID">
+            </div>
+            <button class="btn btn-outline-custom btn-block" id="loadMarketBtn">Load Market Data</button>
+          </div>
+
+        </aside>
+        <!-- Left Panel End -->
+
+        <!-- Middle Panel
+        ============================================= -->
+        <div class="col-lg-9">
+
+          <!-- Valuation overview -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-4">Valuation</h4>
+            <div class="row text-center">
+              <div class="col-6 col-md-3 mb-3">
+                <div class="text-muted small">Product Note Value</div>
+                <div class="text-5" id="productNoteValue">--</div>
+              </div>
+              <div class="col-6 col-md-3 mb-3">
+                <div class="text-muted small">Budget Value</div>
+                <div class="text-5" id="budgetValueOut">--</div>
+              </div>
+              <div class="col-6 col-md-3 mb-3">
+                <div class="text-muted small">Valuation used (the higher of the two)</div>
+                <div class="text-5" id="valuationUsed">--</div>
+              </div>
+              <div class="col-6 col-md-3 mb-3">
+                <div class="text-muted small">Dividend rate (budget - product note)</div>
+                <div class="text-5" id="dividendRate">--</div>
+              </div>
+            </div>
+            <hr>
+            <div class="row text-center">
+              <div class="col-6 mb-2">
+                <div class="text-muted small">Market price (avg. open SELLSTOCK ask)</div>
+                <div class="text-5" id="marketPrice">No open asks - using valuation</div>
+              </div>
+              <div class="col-6 mb-2">
+                <div class="text-muted small">Open sell orders</div>
+                <div class="text-5" id="openOrderCount">0</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Buy stock -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3"><i class="fas fa-shopping-cart"></i> Buy Stock</h4>
+            <p class="text-muted small">Matches you against the oldest open SELLSTOCK order for this budget that your credit can cover, same as <code>buyScriptbillStocks()</code> does on the note.</p>
+            <div class="form-row">
+              <div class="col-md-8 form-group">
+                <label for="buyValue">Credit value to invest</label>
+                <input type="number" min="0" class="form-control" id="buyValue" placeholder="e.g. 10000">
+              </div>
+              <div class="col-md-4 d-flex align-items-end form-group">
+                <button class="btn btn-primary btn-block" id="buyStockBtn">Buy Stock</button>
+              </div>
+            </div>
+            <div id="buyResult" class="small"></div>
+          </div>
+
+          <!-- Open sell orders -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3">Open Sell Orders</h4>
+            <div class="table-responsive">
+              <table class="table table-hover">
+                <thead>
+                  <tr><th>#</th><th>Rate offered</th><th>Asking (credit)</th><th>Implied price / unit rate</th><th>Placed</th></tr>
+                </thead>
+                <tbody id="marketBody">
+                  <tr><td colspan="5" class="text-muted text-center">Load a budget ID to see open orders.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Dividend history -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3">Dividend Payments (STOCKPAY)</h4>
+            <p class="text-muted small">Most recent STOCKPAY blocks recorded against this budget ID - the actual payout history, as distinct from the estimated "dividend rate" above.</p>
+            <div class="table-responsive">
+              <table class="table table-hover">
+                <thead>
+                  <tr><th>#</th><th>Paid to (motherKey)</th><th>Value</th><th>When</th></tr>
+                </thead>
+                <tbody id="dividendBody">
+                  <tr><td colspan="4" class="text-muted text-center">Load a budget ID to see dividend history.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Investing in a new business -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3"><i class="fas fa-seedling"></i> Invest In a Business Budget</h4>
+            <p class="text-muted small">Only an exchange-market note can mint an INVEST transaction. The business's quoted stock rate comes out as
+              <code>INVESTRECIEVE transValue / valuation</code> - investing the full current valuation quotes a rate of 1 (100%).
+              The actual QUOTESTOCK happens on the network once a business manager with the budget's private key processes the INVESTRECIEVE; this page just submits the INVEST.</p>
+            <div class="form-row">
+              <div class="col-md-8 form-group">
+                <label for="investBudgetID">Budget ID to invest in</label>
+                <input type="text" class="form-control" id="investBudgetID" placeholder="Paste a budgetID">
+              </div>
+              <div class="col-md-4 d-flex align-items-end form-group">
+                <input type="number" min="0" class="form-control mr-2" id="investValue" placeholder="Value">
+              </div>
+            </div>
+            <button class="btn btn-outline-custom" id="investBtn">Submit INVEST</button>
+            <div id="investResult" class="small mt-2"></div>
+          </div>
+
+        </div>
+        <!-- Middle Panel End -->
+      </div>
+    </div>
+  </div>
+  <!-- Content End -->
+</div>
+<!-- Document Wrapper end -->
+
+<script src="/vendor/jquery/jquery.min.js"></script>
+<script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="/vendor/bootstrap-select/js/bootstrap-select.min.js"></script>
+<script src="/js/theme.js"></script>
+<script src="/vendor/daterangepicker/moment.min.js"></script>
+<script src="/vendor/daterangepicker/daterangepicker.js"></script>
+<script src="/js/supabase.js"></script>
+<script src="/js/crypto-js.js"></script>
+<script src="/js/scriptbill.js"></script>
+<script src="/js/qrcode.min.js"></script>
+
+<script>
+/*
+ * Stock exchange page logic.
+ *
+ * Everything here calls the real, already-shipped Scriptbill static API - it doesn't reimplement any of
+ * the stock machinery. What it adds is read-only aggregation (the "open sell orders" / "dividend history"
+ * tables) by querying the blocks table directly, because Scriptbill doesn't currently expose a single
+ * convenience call for "list every open SELLSTOCK for a budget" - the core engine resolves that
+ * block-by-block internally inside buyScriptbillStocks() rather than handing a list back out.
+ *
+ * Valuation formulas, matching what was specified:
+ *   valuationUsed   = max(productNoteValue, budgetValue)
+ *   dividendRate    = budgetValue - productNoteValue      (an estimate, not an actual payout)
+ *   stock value     = stockRateHeld * valuationUsed
+ *   INVESTRECIEVE -> quoted rate = investRecieveValue / valuationUsed  (investing the full valuation quotes 1 = 100%)
+ */
+
+let currentBudgetID = null;
+
+function money(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '--';
+  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+// Pull the product note's value and the budget's own value out of the most recent relevant blocks.
+// getCurrentBudgetBlock() is the real Scriptbill call for "what does this budget's agreement look like right now".
+async function loadValuation(budgetID) {
+  const budgetBlock = await Scriptbill.getCurrentBudgetBlock(budgetID);
+  if (!budgetBlock || !budgetBlock.agreement) {
+    throw new Error('No budget found for that ID.');
+  }
+  const budgetValue = Number(budgetBlock.agreement.value || 0);
+
+  // the product note's own value lives on the product note block(s) this budget is tied to; budgetProducts
+  // on the agreement lists the productIDs, we take the first for a headline figure and let the per-product
+  // detail stay in the open-orders/dividend tables below.
+  let productNoteValue = 0;
+  const productID = budgetBlock.agreement.budgetProducts && budgetBlock.agreement.budgetProducts[0];
+  if (productID) {
+    Scriptbill.productID = productID;
+    const productBlocks = await Scriptbill.getTransBlock();
+    const last = productBlocks && productBlocks.length ? productBlocks[productBlocks.length - 1] : null;
+    if (last && last.productNote) productNoteValue = Number(last.productNote.noteValue || 0);
+  }
+
+  return { budgetBlock, budgetValue, productNoteValue };
+}
+
+// Read-only scan of open SELLSTOCK offers for a budget, same shape buyScriptbillStocks() walks internally,
+// but returned as a list instead of stopping at the first unsold one.
+async function loadOpenOrders(budgetID) {
+  const client = Scriptbill.createClient();
+  if (!client) return [];
+  const { data: offers } = await client.from('blocks')
+    .select('*')
+    .eq('transType', 'SELLSTOCK')
+    .eq('budgetID', budgetID)
+    .order('transTime', { ascending: false })
+    .limit(100);
+
+  const open = [];
+  for (const offer of (offers || [])) {
+    const { data: sold } = await client.from('blocks')
+      .select('blockID')
+      .eq('blockRef', offer.blockRef)
+      .eq('transType', 'SOLDSTOCK')
+      .limit(1);
+    if (!sold || !sold.length) open.push(offer);
+  }
+  return open;
+}
+
+async function loadDividendHistory(budgetID) {
+  const client = Scriptbill.createClient();
+  if (!client) return [];
+  const { data } = await client.from('blocks')
+    .select('*')
+    .eq('transType', 'STOCKPAY')
+    .eq('budgetID', budgetID)
+    .order('transTime', { ascending: false })
+    .limit(50);
+  return data || [];
+}
+
+function renderValuation(budgetValue, productNoteValue) {
+  const valuationUsed = Math.max(budgetValue, productNoteValue);
+  const dividendRate = budgetValue - productNoteValue;
+  document.getElementById('productNoteValue').textContent = money(productNoteValue);
+  document.getElementById('budgetValueOut').textContent = money(budgetValue);
+  document.getElementById('valuationUsed').textContent = money(valuationUsed);
+  const dr = document.getElementById('dividendRate');
+  dr.textContent = money(dividendRate);
+  dr.className = 'text-5 ' + (dividendRate >= 0 ? 'ticker-up' : 'ticker-down');
+  return valuationUsed;
+}
+
+function renderMarket(orders, valuationUsed) {
+  document.getElementById('openOrderCount').textContent = orders.length;
+  const body = document.getElementById('marketBody');
+  body.innerHTML = '';
+
+  if (!orders.length) {
+    document.getElementById('marketPrice').textContent = 'No open asks - using valuation (' + money(valuationUsed) + ')';
+    body.innerHTML = '<tr><td colspan="5" class="text-muted text-center">No open sell orders for this budget right now.</td></tr>';
+    return;
+  }
+
+  let totalAsk = 0, totalRate = 0;
+  orders.forEach((o, i) => {
+    const rate = Number(o.transValue || 0);
+    const ask = Number((o.agreement && o.agreement.value) || 0);
+    totalAsk += ask; totalRate += rate;
+    const impliedFullValue = rate > 0 ? ask / rate : 0;
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${i + 1}</td><td>${rate}</td><td>${money(ask)}</td><td>${money(impliedFullValue)} / unit rate</td><td>${o.transTime ? new Date(o.transTime).toLocaleString() : '--'}</td>`;
+    body.appendChild(row);
+  });
+
+  const avgAskForFullRate = totalRate > 0 ? (totalAsk / totalRate) : valuationUsed;
+  document.getElementById('marketPrice').textContent = money(avgAskForFullRate) + ' (avg., for a full rate of 1)';
+}
+
+function renderDividends(history) {
+  const body = document.getElementById('dividendBody');
+  body.innerHTML = '';
+  if (!history.length) {
+    body.innerHTML = '<tr><td colspan="4" class="text-muted text-center">No STOCKPAY blocks recorded yet for this budget.</td></tr>';
+    return;
+  }
+  history.forEach((h, i) => {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${i + 1}</td><td>${h.recipient || '--'}</td><td>${money(h.transValue)}</td><td>${h.transTime ? new Date(h.transTime).toLocaleString() : '--'}</td>`;
+    body.appendChild(row);
+  });
+}
+
+async function loadMarket(budgetID) {
+  if (!budgetID) return;
+  currentBudgetID = budgetID;
+  try {
+    const { budgetValue, productNoteValue } = await loadValuation(budgetID);
+    const valuationUsed = renderValuation(budgetValue, productNoteValue);
+    const [orders, dividends] = await Promise.all([loadOpenOrders(budgetID), loadDividendHistory(budgetID)]);
+    renderMarket(orders, valuationUsed);
+    renderDividends(dividends);
+  } catch (e) {
+    console.error(e);
+    document.getElementById('marketBody').innerHTML = '<tr><td colspan="5" class="text-danger text-center">' + e.message + '</td></tr>';
+  }
+}
+
+// Your own position, if the logged-in note is itself a stock (*STK) note.
+async function loadMyPosition() {
+  try {
+    const note = await Scriptbill.getCurrentNote ? await Scriptbill.getCurrentNote() : null;
+    if (!note || !note.noteType || !note.noteType.endsWith('STK')) return;
+
+    document.getElementById('sellCard').style.display = 'block';
+    document.getElementById('myStockBudget').textContent = note.budgetID || '--';
+
+    if (note.budgetID) {
+      const { budgetValue, productNoteValue } = await loadValuation(note.budgetID);
+      const valuationUsed = Math.max(budgetValue, productNoteValue);
+      const rate = Number(note.pay || note.stockRate || 0); // the fraction this note actually holds
+      document.getElementById('myStockRate').textContent = rate;
+      document.getElementById('myStockValue').textContent = money(rate * valuationUsed);
+      document.getElementById('myStockLabel').textContent = 'Your Stock Position';
+    }
+  } catch (e) { console.error(e); }
+}
+
+document.getElementById('loadMarketBtn').addEventListener('click', () => {
+  loadMarket(document.getElementById('lookupBudgetID').value.trim());
+});
+
+document.getElementById('buyStockBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('buyResult');
+  const value = Number(document.getElementById('buyValue').value);
+  if (!currentBudgetID) { resultEl.textContent = 'Load a budget first.'; return; }
+  if (!value || value <= 0) { resultEl.textContent = 'Enter a value to invest.'; return; }
+  resultEl.textContent = 'Submitting...';
+  try {
+    const ok = await Scriptbill.buyScriptbillStocks(currentBudgetID, value);
+    resultEl.textContent = ok ? 'Order submitted - matched against the oldest open SELLSTOCK that covers it.' : 'Scriptbill rejected the order - check the console/error panel for why.';
+    if (ok) loadMarket(currentBudgetID);
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+document.getElementById('placeSellBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('sellResult');
+  const rate = Number(document.getElementById('sellRate').value);
+  if (!(rate >= 0 && rate <= 1)) { resultEl.textContent = 'Rate must be between 0 and 1.'; return; }
+  resultEl.textContent = 'Listing...';
+  try {
+    const ok = await Scriptbill.sellScriptbillStocks(rate);
+    resultEl.textContent = ok ? 'SELLSTOCK order listed.' : 'Scriptbill rejected the listing - this only works when the logged-in note is itself a stock note.';
+    if (ok && currentBudgetID) loadMarket(currentBudgetID);
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+document.getElementById('investBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('investResult');
+  const budgetID = document.getElementById('investBudgetID').value.trim();
+  const value = Number(document.getElementById('investValue').value);
+  if (!budgetID || !value) { resultEl.textContent = 'Enter a budget ID and value.'; return; }
+  resultEl.textContent = 'Submitting INVEST...';
+  try {
+    const ok = await Scriptbill.invest(budgetID, value);
+    resultEl.textContent = ok ? 'INVEST submitted. The business manager still has to process the INVESTRECIEVE into a QUOTESTOCK before this shows up as a holding.' : 'Rejected - only an exchange-market note can mint an INVEST transaction.';
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+window.addEventListener('DOMContentLoaded', () => {
+  loadMyPosition();
+  const pre = document.getElementById('lookupBudgetID');
+  if (pre.value) loadMarket(pre.value.trim());
+});
+</script>
+
+</body>
+</html>
