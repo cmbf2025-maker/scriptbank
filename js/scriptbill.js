@@ -560,51 +560,8 @@ BEGIN
     END LOOP;
 END $$;
 
--- anon/authenticated already exist on a real Supabase project; a plain self-hosted Postgres doesn't
--- have them, so the GRANT below would fail there without this.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-        CREATE ROLE anon NOLOGIN;
-    END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
-        CREATE ROLE authenticated NOLOGIN;
-    END IF;
-END $$;
-
 GRANT DELETE ON public.blocks, public.exchange_notes, public.budgets, public.products,
                 public.adverts, public.agreements TO anon, authenticated;
-
--- ============================================================
--- REALTIME CHANGE NOTIFICATIONS (for a self-hosted startWebSocketServer)
--- NOTIFY is capped at 8000 bytes and a block row can be much bigger, so only enough to look the row
--- back up goes through the notification; startWebSocketServer re-fetches the full row before relaying
--- it to subscribed websocket clients. A live server that already has the rest of this schema only
--- needs this block added - it doesn't touch any existing table.
--- ============================================================
-CREATE OR REPLACE FUNCTION public.sb_notify_change() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE
-    rec RECORD := COALESCE(NEW, OLD);
-BEGIN
-    PERFORM pg_notify('table_changes', json_build_object(
-        'table', TG_TABLE_NAME,
-        'type', TG_OP,
-        'id', rec.id,
-        'commit_timestamp', NOW()
-    )::text);
-    RETURN rec;
-END;
-$$;
-
-DO $$
-DECLARE t TEXT;
-BEGIN
-    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements','notes'] LOOP
-        EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_notify ON public.%I', t, t);
-        EXECUTE format('CREATE TRIGGER trg_%s_notify AFTER INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.sb_notify_change()', t, t);
-    END LOOP;
-END $$;
 `;
 
 	/**
@@ -5371,20 +5328,6 @@ WITH CHECK (
 		if (this.#isRSAPrivate(b) || this.#isECDSAKey(b)) return this.#publicKeyOf(b);
 		return b || null;
 	}
-	// Same idea as #budgetPubOf but for an array of budget/business keys: derives the public form of
-	// whichever entries are still private, and passes already-public entries through untouched. Safe to
-	// call whether the note is unlocked (private keys) or locked (header already holds public keys).
-	static async #pubKeysOf(arr) {
-		if (!Array.isArray(arr) || !arr.length) return [];
-		const out = [];
-		for (const k of arr) {
-			try {
-				if (this.#isRSAPrivate(k) || this.#isECDSAKey(k)) out.push(await this.#publicKeyOf(k));
-				else if (k) out.push(k);
-			} catch (_) {}
-		}
-		return out;
-	}
 	static async #budgetGenesis(budgetPub) {
 		const r = await this.getTransBlock(1, { budgetID: budgetPub, transType: "CREATEBUDGET" });
 		return (r && r[0] && r[0].blockID) ? r[0] : null;
@@ -5952,13 +5895,6 @@ WITH CHECK (
 		header.businessCount = Array.isArray(note.businesses) ? note.businesses.length : 0;
 		header.budgetID = "";
 		try { if (note.budgetID) header.budgetID = (await this.#budgetPubOf(note)) || ""; } catch (_) {}
-		// noteBudgets/businesses hold private keys when unlocked, but the business manager UI needs to list
-		// which budgets/businesses a note holds even while locked, so the header carries the public form of
-		// each too (same idea as budgetID above). Only the private originals, sealed below, can ever sign.
-		header.noteBudgets = [];
-		try { header.noteBudgets = await this.#pubKeysOf(note.noteBudgets); } catch (_) {}
-		header.businesses = [];
-		try { header.businesses = await this.#pubKeysOf(note.businesses); } catch (_) {}
 		if (note.pinSalt) {
 			header.pinSet = true;
 			secret.pinSalt = note.pinSalt;
@@ -5983,7 +5919,7 @@ WITH CHECK (
 		const secret = await this.#openKey(key, record.vault);
 		if (!secret) return null;
 		const note = {};
-		for (const [k, v] of Object.entries(record)) if (!["vault", "vaultV", "pinSet", "businessCount", "budgetID", "noteBudgets", "businesses"].includes(k)) note[k] = v;
+		for (const [k, v] of Object.entries(record)) if (!["vault", "vaultV", "pinSet", "businessCount", "budgetID"].includes(k)) note[k] = v;
 		const pinVault = secret.pinVault;
 		delete secret.pinVault;
 		Object.assign(note, secret);
@@ -5993,13 +5929,9 @@ WITH CHECK (
 			else {
 				note.__pinVault = pinVault;
 				if (record.budgetID) note.budgetID = record.budgetID;   // public key only, while locked
-				if (Array.isArray(record.noteBudgets)) note.noteBudgets = record.noteBudgets;   // public keys only, while locked
-				if (Array.isArray(record.businesses)) note.businesses = record.businesses;       // public keys only, while locked
 			}
-		} else {
-			if (record.budgetID && !note.budgetID) note.budgetID = record.budgetID;
-			if (Array.isArray(record.noteBudgets) && !note.noteBudgets) note.noteBudgets = record.noteBudgets;
-			if (Array.isArray(record.businesses) && !note.businesses) note.businesses = record.businesses;
+		} else if (record.budgetID && !note.budgetID) {
+			note.budgetID = record.budgetID;
 		}
 		return note;
 	}
@@ -6479,7 +6411,7 @@ WITH CHECK (
 		if (wanted) {
 			const first = await this.#earliestBudgetForStock(wanted);
 			if (!first) return wanted;
-			if (note && note.budgetID && first.budgetID === await this.#budgetPubOf(note)) return wanted; // ours → update path
+			if (note && note.budgetID && first.budgetID === await this.#publicKeyOf(note.budgetID)) return wanted; // ours → update path
 			this.errorMessage(`Credit ${wanted} already exists (block ${first.blockID}). Choose another code.`);
 			return false;
 		}
@@ -6617,6 +6549,8 @@ WITH CHECK (
 						if( this.#note.blocks && typeof this.#note.blocks == 'string' && this.isJsonable( this.#note.blocks ) )
 							this.#note.blocks 		= JSON.parse( this.#note.blocks );
 						
+						console.log("blocks: ", this.#note.blocks );
+						
 						if( this.#note.blocks && this.#note.blocks.length && typeof this.#note.blocks == 'object' ){
 							let blocks 		= JSON.parse( JSON.stringify( this.#note.blocks ));//3W9oE6Kcdy4RHvYV+KHq9g==
 							blocks 			= blocks.filter( async (block)=>{
@@ -6635,6 +6569,9 @@ WITH CHECK (
 						}
 						if( this.#note.verifyBlocks && this.#note.verifyBlocks.length && typeof this.#note.verifyBlocks == 'object' ){
 							let blocks 		= JSON.parse( JSON.stringify( this.#note.verifyBlocks ));//3W9oE6Kcdy4RHvYV+KHq9g==
+							blocks 			= blocks.filter( async (block)=>{
+								return await this.hashed( block.blockID ) != nextBlockID;
+							});
 							for( let r = 0; r < blocks.length; r++ ){
 								this.response 		= JSON.parse( JSON.stringify( blocks[r] ));
 								
@@ -6650,11 +6587,9 @@ WITH CHECK (
 								//checking if the note is an outdated note.
 								let transBlock 		= await this.getTransBlock(1, {blockID: this.#note.blockID});
 								
-								if( transBlock && transBlock[0] && transBlock[0].blockID ){
-
-									let blockID     = await this.#calculateNextBlockID(this.#note, transBlock[0].blockID);
+								if( transBlock && transBlock[0] && transBlock[0].nextBlockID ){
 									
-									transBlock 		= await this.getTransBlock(1, {blockID});
+									transBlock 		= await this.getTransBlock(1, {blockID: transBlock[0].nextBlockID});
 									
 									if( transBlock && transBlock[0] && transBlock[0].nextBlockID ){
 
@@ -6680,12 +6615,6 @@ WITH CHECK (
 								} else if( ! transBlock || ! transBlock[0] || ! transBlock[0].blockID ){
 									this.errorMessage("You Are logging in an invalid version of the note because we could get it's transaction block, please login again with a valid version");
 									return false;
-								} else {
-									// found the current block and it isn't superseded: the note is up to date.
-									// (previously there was no return here, so this - the ordinary, successful -
-									// case fell through to an implicit "undefined", which init() treated as a
-									// failed login with no error message shown at all.)
-									return true;
 								}
 							} else {
 								this.errorMessage("Logging in an invalid note, note initialization ceasing...");
@@ -6694,33 +6623,9 @@ WITH CHECK (
 						}
 						
 						let version = await checkNoteVersion();
-
+						
 						if( ! version ) return false;
-
-						// Restore blocks this note witnessed (not its own chain - that's handled above via
-						// this.#note.block/blocks) so they're available locally again wherever it logs in.
-						// Bundled blocks are used first; if logout pushed them to Drive instead (driveOnly,
-						// to avoid bundling a possibly-large set), pull them back from Drive here. Either
-						// way this is best-effort: losing witnessed blocks doesn't make the note itself
-						// invalid, unlike its own chain blocks above.
-						try {
-							let verifyBlocks = this.#note.verifyBlocks;
-							if( typeof verifyBlocks == 'string' && this.isJsonable( verifyBlocks ) )
-								verifyBlocks = JSON.parse( verifyBlocks );
-
-							if( ( ! Array.isArray( verifyBlocks ) || ! verifyBlocks.length )
-								&& this.#note.verifyBlocksOnDrive && this.#note.accessToken ){
-								verifyBlocks = await this.loadFromDrive( this.#note.accessToken ).catch( () => [] );
-							}
-
-							if( Array.isArray( verifyBlocks ) && verifyBlocks.length ){
-								for( const b of verifyBlocks ){
-									if( b && b.blockID ) await this.#witnessPut( b );
-								}
-							}
-						} catch( e ){ console.error( e ); }
-						delete this.#note.verifyBlocks;
-						delete this.#note.verifyBlocksOnDrive;
+						
 
 						/* if( this.response && this.response.transType == "SPLIT" ){
 							details 			= 	JSON.parse( JSON.stringify( this.response ) );
@@ -8091,17 +7996,6 @@ WITH CHECK (
 				const sec = await this.#openKey( key, prev.vault );
 				if( sec && sec.pinVault ) note.__pinVault = sec.pinVault;
 			}
-			// PIN-protected but arriving with its real signing data already in hand (a freshly decrypted
-			// upload logging in for the first time on this device, or any other caller handing over an
-			// unwrapped note) and no PIN unlocked yet this session: #packNote can't seal the vault without
-			// the PIN, so ask for it once, here, rather than leaving every caller to hit the lock error.
-			if( note.pinSalt && ! this.#pinKey && ! note.__pinVault && Object.prototype.hasOwnProperty.call( note, "noteSecret" ) ){
-				const pin = this.alertDetails ? await this.createPrompt("Enter your transaction PIN to finish saving this note", "") : "";
-				if( pin ){
-					this.#pinKey 	= await this.#pinKeyFrom( pin, note.pinSalt );
-					this.#pinUntil 	= Date.now() + this.#PIN_UNLOCK_MS;
-				}
-			}
 			if( ! key || ( prev && prev.noteAddress && prev.noteAddress !== note.noteAddress ) ) key = await this.#vaultKeyCreate( user );
 			const record = await this.#packNote( note, key );
 			const text = JSON.stringify( record );
@@ -8151,16 +8045,14 @@ WITH CHECK (
 		}
 		
 		if( this.#note.businesses && this.#note.businesses.length ){
-
-			// businesses is a lookup here, not a signing operation: the header carries the public form of
-			// every entry regardless of lock state, so #pubKeysOf covers both a locked note (already public)
-			// and an unlocked one (derives the public form from each private key) without needing the PIN.
-			// (previously this was "for (let budgetID in note_bizes)", which iterates array INDICES, not
-			// the keys themselves, so setPrivateKey was being handed "0", "1", ... instead of a real key.)
-			let note_bizes = await this.#pubKeysOf( this.#note.businesses );
+			
+			let note_bizes = JSON.parse( JSON.stringify( this.#note.businesses ));
 			let bizzes 		= [], budget;
 
-			for( let budgetID of note_bizes){
+			for( let budgetID in note_bizes){
+				let ids 	= await this.generateKey(10);
+				await this.setPrivateKey(budgetID, ids );
+				budgetID 	= await this.getPublicKey(ids);
 				budget 		= await this.getTransBlock(10, {
 					budgetID,
 					transType : "UPDATEBUDGET",
@@ -9518,14 +9410,8 @@ WITH CHECK (
 				
 				if( ( this.s.currentNote.length > 3000000 || s.length > 4500000 ) ||  this.splitPersistently ){
 					this.#note 		= await this.#getCurrentNote();
-					// this moves real noteBudgets/profitKeys/agreements private keys into the split-off note,
-					// not just looking them up, so it needs the actual unlocked data, not the public placeholders.
-					if( this.#note && this.#note.__pinVault ){
-						this.#note = await this.#ensureUnlocked( this.#note );
-						if( ! this.#note ) return false;
-					}
 					let note 		= JSON.parse( JSON.stringify( this.defaultScriptbill ) );
-
+					
 					if( this.#note.noteBudgets.length > 1 && ! this.splitPersistently ){
 						note.noteBudgets 	= this.#note.noteBudgets.splice( 0, Math.round( this.#note.noteBudgets.length / 2 ) );
 					}
@@ -10753,26 +10639,31 @@ static Base64 = {
 		this.funcUp[ this.funcUp.length] = "getNoteBudgets";
 		if( ! this.#note )
 			return null;
-
-		// noteBudgets is a lookup here, not a signing operation: the header now carries the public form of
-		// every entry regardless of lock state, so this no longer needs the PIN. #pubKeysOf is safe either
-		// way (locked note: already public; unlocked note: derives the public form from each private key).
+		
 		try {
-			let budgets = await this.#pubKeysOf( this.#note.noteBudgets );
-
+			let budgets = this.#note.noteBudgets;
+			
 			if( ! budgets || ! budgets.length )
 				return null;
-
-			let x, budgetID, results = [], budget;
+			
+			//console.log( JSON.stringify( this.#note ) );
+			return null;
+					
+			if( typeof budgets == 'string' && ! this.isJsonable( budgets ) ) return null;		
+			
+			let x, privKey, budgetID, results = [], budget;
 			for( x = 0; x < budgets.length; x++ ){
-				budgetID 	= budgets[x];
+				privKey = budgets[x];
+				var id 				= await this.generateKey(10);
+				await this.setPrivateKey( privKey, id );
+				budgetID 		= await this.getPublicKey(id);
 				budget 			= await this.getCurrentBudgetBlock( budgetID );
-
-				if( budget.agreement ){
-					results.push( budget );
+				
+				if( budget.agreement ){					
+					result.push( budget );
 				}
 			}
-
+			
 			return results;
 		} catch(e){
 			this.errorMessage(e.toString());
@@ -11759,21 +11650,8 @@ static Base64 = {
 
 	static async runWebSocket(block, url){
 
-		if(supabase){
-			//url used to be dropped entirely here, so a note's own custom server (passed in as this.#note.noteServer,
-			//"url - key" when it's something other than the default) never got a client of its own; runSupabase loops
-			//over this.supabases, so just making sure that client exists is enough to have it picked up below.
-			//createClient(false) first guarantees this.supabase (the real default) is set before we ever call
-			//createClient(true, ...) for the custom server, so isNote=true can't accidentally become the default.
-			if( typeof url === 'string' && url.includes(' - ') ){
-				let [ ownURL, ownKey ] = url.split(' - ').map((s) => (s || '').trim());
-				if( ownURL && ownKey ){
-					this.createClient();
-					this.createClient( true, ownURL, ownKey );
-				}
-			}
+		if(supabase)
 			return this.runSupabase(block);
-		}
 
 		console.warn("supabase not found, ", supabase )
 		return false;
@@ -18252,78 +18130,23 @@ static Base64 = {
 		return servers[Math.round( Math.random() * servers.length )];		
 	}
 
-	// The Drive folder witnessed blocks are kept in. Keeping them in a dedicated, findable-by-name folder
-	// means a later login can list everything in it (loadFromDrive) instead of needing some ever-growing
-	// index of file IDs kept on the note itself - exactly the kind of overload the cloud storage is meant
-	// to avoid.
-	static #DRIVE_WITNESS_FOLDER = "ScriptbillWitnessedBlocks";
+	static async saveToDrive(accessToken, data){ // From OAuth above
 
-	static async #driveWitnessFolder(accessToken){
-		if( ! accessToken ) return null;
-		try {
-			const q 	= `name='${this.#DRIVE_WITNESS_FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
-			const list 	= await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)`,
-				{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
-			if( list && list.files && list.files.length ) return list.files[0].id;
-
-			const metadata 	= { name: this.#DRIVE_WITNESS_FOLDER, mimeType: 'application/vnd.google-apps.folder' };
-			const created 	= await fetch('https://www.googleapis.com/drive/v3/files', {
-				method: 'POST',
-				headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-				body: JSON.stringify(metadata)
-			}).then(r => r.json()).catch(() => null);
-			return created && created.id ? created.id : null;
-		} catch(e){ console.error(e); return null; }
-	}
-
-	// Is this access token actually good right now, not just present? A cheap call against Drive's own
-	// "who am I" endpoint - used before trusting it for the driveOnly decision or an upload.
-	static async #driveTokenWorks(accessToken){
-		if( ! accessToken ) return false;
-		try {
-			const r = await fetch('https://www.googleapis.com/drive/v3/about?fields=user',
-				{ headers: { 'Authorization': `Bearer ${accessToken}` } });
-			return !!(r && r.ok);
-		} catch(e){ return false; }
-	}
-
-	// The user's own preference, held on the note's accountData (private, never part of a public market
-	// note copy - see #PRIVATE_NOTE_FIELDS), for whether witnessed blocks should be kept on Drive ONLY
-	// (not bundled into the downloaded note file) once a working Drive token is available.
-	static #driveOnlyPref(note){
-		try {
-			if( ! note ) return false;
-			let acct = note.accountData;
-			if( typeof acct == 'string' ) acct = this.isJsonable(acct) ? JSON.parse(acct) : null;
-			if( ! acct || typeof acct != 'object' ) return false;
-			if( acct.driveOnly === true ) return true;
-			let sub = note.noteAddress ? acct[note.noteAddress] : null;
-			if( typeof sub == 'string' ) sub = this.isJsonable(sub) ? JSON.parse(sub) : null;
-			return !!(sub && sub.driveOnly === true);
-		} catch(e){ return false; }
-	}
-
-	// folderId is optional: pass #driveWitnessFolder's result to file witnessed blocks under their
-	// dedicated folder so loadFromDrive can list them back later; leave it unset for the note's own
-	// chain, which stays bundled in the file regardless and only goes to Drive for extra redundancy.
-	static async saveToDrive(accessToken, data, folderId = null){ // From OAuth above
-		if( ! accessToken || ! Array.isArray(data) || ! data.length ) return { ok: false, count: 0 };
-
-		const uploads = data.map(async (block)=>{
+		let move = data.map(async (block)=>{
+			let ret = false;
 			try {
 				let filename 	= block.blockID;
 				const metadata = {
 					name: filename,
 					mimeType: 'text/plain'
 				};
-				if( folderId ) metadata.parents = [folderId];
 				let content 	= JSON.stringify(block);
-
+				
 				const form = new FormData();
-				form.append('metadata', new Blob([JSON.stringify(metadata)],
+				form.append('metadata', new Blob([JSON.stringify(metadata)], 
 					{type: 'application/json'}));
 				form.append('file', new Blob([content], {type: 'text/plain'}));
-
+				
 				const response = await fetch(
 					'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
 					{
@@ -18334,56 +18157,18 @@ static Base64 = {
 						body: form
 					}
 				);
-
-				if( ! response.ok ) return false;
-				const ret = await response.json();
-				return !!(ret && ret.id);
+				
+				ret = await response.json();
+				return ret;
 			} catch(e){
-				console.error(e);
-				return false;
+				return ret;
 			}
-
+			
 		})
 
-		// Await every upload before reporting success - the previous version filtered the array of
-		// pending Promises (always truthy, whether or not the upload had even finished) instead of their
-		// resolved results, so it returned almost immediately and its result never actually reflected
-		// whether anything uploaded.
-		const results = await Promise.all(uploads);
-		const count = results.filter(Boolean).length;
-		return { ok: count > 0, count };
-	}
-
-	// Lists and downloads every block kept in the witnessed-blocks Drive folder. Used at login to restore
-	// witnessed blocks that weren't bundled into the downloaded note file (driveOnly logout).
-	static async loadFromDrive(accessToken){
-		if( ! accessToken ) return [];
-		try {
-			const folderId = await this.#driveWitnessFolder(accessToken);
-			if( ! folderId ) return [];
-
-			let files = [], pageToken = '';
-			do {
-				const q 	= `'${folderId}' in parents and trashed=false`;
-				let url 	= `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name)&pageSize=1000`;
-				if( pageToken ) url += `&pageToken=${encodeURIComponent(pageToken)}`;
-				const page 	= await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
-				if( ! page ) break;
-				files 		= files.concat(page.files || []);
-				pageToken 	= page.nextPageToken || '';
-			} while( pageToken );
-
-			const blocks = [];
-			for( const f of files ){
-				try {
-					const content = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,
-						{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.text());
-					const block = this.isJsonable(content) ? JSON.parse(content) : null;
-					if( block && block.blockID ) blocks.push(block);
-				} catch(e){ console.error(e); }
-			}
-			return blocks;
-		} catch(e){ console.error(e); return []; }
+		return !!move.filter((mov)=> !!mov ).length;
+    
+		
 	}
 	
 	// Downloads the note encrypted with the password. confirmPassword (used by logout) always asks for the
@@ -18436,35 +18221,15 @@ static Base64 = {
 				
 				if( ! this.splitPersistently ){
 					let blocks 			= await this.getNoteTransactions();
-					// verifyBlocks are not this note's own chain - they're blocks it WITNESSED, held in the
-					// active #witnessDir()/"witnessedblocks" store. (getVerifiedTransactions() reads a
-					// different, older "verifyblocks" directory that nothing in this file ever writes to,
-					// so it always returned an empty list - that mechanism is dead.)
-					let verifyBlocks 	= await this.#witnessAll(100000);
-
-					const accessToken 	= this.#note.accessToken;
-					const driveWorks 	= accessToken ? await this.#driveTokenWorks(accessToken) : false;
-					const driveOnly 	= driveWorks && this.#driveOnlyPref(this.#note);
-
-					let witnessPushed 	= false;
-					if( driveWorks ){
-						// The note's own chain is small and only matters locally - downloading a file costs
-						// the user nothing - but the witnessed set can grow large, so that's what the
-						// driveOnly preference is about. Own blocks still get a Drive copy too, for the
-						// same anti-deletion reason witnessed blocks do, but they're never Drive-only: losing
-						// them would make init() call the note invalid wherever it next logs in.
-						const folderId = await this.#driveWitnessFolder(accessToken);
-						witnessPushed = (await this.saveToDrive(accessToken, verifyBlocks, folderId)).ok;
-						this.saveToDrive(accessToken, blocks);
+					let verifyBlocks 	= await this.getVerifiedTransactions();
+					if(this.#note.accessToken){
+						this.saveToDrive(this.#note.accessToken, blocks)
+						this.saveToDrive(this.#note.accessToken, verifyBlocks)
 					}
-
 					this.#note.blocks 	= blocks;
-					// Blocks must be reachable wherever this note next logs in. If Drive took them and it
-					// actually worked, they don't need to also ride inside the file; otherwise bundle them
-					// as usual so init() can find them locally, in any environment.
-					this.#note.verifyBlocks 		= ( driveOnly && witnessPushed ) ? [] : verifyBlocks;
-					this.#note.verifyBlocksOnDrive 	= !!( driveOnly && witnessPushed );
-				}
+					this.#note.verifyBlocks = verifyBlocks;
+					this.removeVerifiedBlocks();
+				}			
 			}
 			
 			
@@ -18575,10 +18340,7 @@ static Base64 = {
 		
 		try {
 			var a = document.createElement('a');
-			// {type: dataType} is Blob's SECOND argument (the options bag), not a third array element —
-			// putting it inside the array made Blob stringify it, appending a literal "[object Object]"
-			// to every downloaded file (the note file included), which later broke login on upload.
-			var blob = new Blob( [data], { type: dataType } );
+			var blob = new Blob( [data, { 'type': dataType }] );
 			a.href = window.URL.createObjectURL( blob );
 			a.download = filename;
 			a.click();
@@ -18749,23 +18511,6 @@ static Base64 = {
 			if( main ){
 				this.saveBlock( response, main );
 			}
-
-			//storing directly to the note's own server, when it's something other than the default (a
-			//self-hosted server the note's owner configured). Same "url - key" convention #clientsForBlock
-			//already uses for response.noteServer, since that's where a note's noteServer ends up baked in.
-			//createClient(isNote, url, key) with isNote=false only actually builds a client for that url/key
-			//the FIRST time ever (this.supabase caches and short-circuits every later isNote=false call) -
-			//isNote=true is the escape hatch that's meant for exactly this: a distinct, non-default client.
-			{
-				let ownServer = ( response && response.noteServer ) || ( note && note.noteServer );
-				if( typeof ownServer === 'string' && ownServer.includes(' - ') ){
-					let [ ownURL, ownKey ] = ownServer.split(' - ').map((s) => (s || '').trim());
-					if( ownURL && ownKey ){
-						const ownClient = this.createClient( true, ownURL, ownKey );
-						if( ownClient ) this.saveBlock( response, ownClient );
-					}
-				}
-			}
 			if( response.exchangeNote && response.exchangeNote.exchangeID && response.exBlockID ){
 				var string 		= response.exchangeNote.exchangeID;
 				trivKey 			= await this.hashed( string );
@@ -18839,12 +18584,10 @@ static Base64 = {
 						this.l[ noteID + "ExchangeNoteTime"] = response.transTime;
 					}
 				}
-				//storing directly to the product note server. isNote=true so this always builds a client for
-				//this specific server (main = this.createClient() above already guarantees the real default
-				//is set, so isNote=true here can't accidentally become it); isNote=false would otherwise just
-				//keep returning that same cached default once anything has created it in this session.
+				//storing directly to the product note server.
+
 				if( response.productNote && response.productNote.noteServer && response.productNote.noteKey ){
-					const client = this.createClient(true, response.productNote.noteServer, response.productNote.noteKey );
+					const client = this.createClient(false, response.productNote.noteServer, response.productNote.noteKey );
 
 					if(client){
 						this.saveBlock(response, client)
@@ -18895,9 +18638,8 @@ static Base64 = {
 					}
 				}
 
-				//storing directly to the exchange note server. isNote=true for the same reason as the product
-				//note block above - isNote=false would just keep returning the cached default client here.
-				const client = this.createClient(true, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
+				//storing directly to the exchange note server.
+				const client = this.createClient(false, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
 
 				if(client){
 					this.saveBlock(response, client)
@@ -21058,8 +20800,8 @@ static Base64 = {
 	}
 
 	static async hashed(string, salt = null, formular = null) {
-		if (string === undefined || string === null) {
-			throw new Error("hashed: no input given");
+		if (string === undefined || string === null ) {
+			throw new Error("hashed: empty input");
 		}
 		let str = typeof string === "string" ? string : this.#canon(string);   // objects hash the same regardless of key order
 
@@ -22548,33 +22290,7 @@ static Base64 = {
 			return false;
 		}
 	}
-
-	// Convenience wrapper for the "keep witnessed blocks on Drive only" preference, read back by
-	// #driveOnlyPref off note.accountData at logout. Goes through setAccountData, same as any other
-	// accountData change, so it's broadcast and hash-secured by a proper UPDATE transaction rather than
-	// just sitting unsigned in local storage.
-	static async setDriveOnly( on = true ){
-		try {
-			if( ! this.#note && this.s.currentNote )
-				this.#note = await this.#getCurrentNote();
-
-			if( ! this.#note )
-				return false;
-
-			let accountData 	= await this.getAccountData();
-			let own 			= accountData[ this.#note.noteAddress ];
-			own 				= ( typeof own == 'string' && this.isJsonable( own ) ) ? JSON.parse( own ) : ( own || {} );
-			own.driveOnly 		= !!on;
-			accountData[ this.#note.noteAddress ] = own;
-
-			return await this.setAccountData( accountData );
-		} catch(e){
-			this.errorMessage(e.toString());
-			console.error(e);
-			return false;
-		}
-	}
-
+	
 	//Scriptbill is the legal function for generating transaction blocks in the network.
 	//to test if a block is not generated using the function the Scriptbill verify block function filter that out.
 	//Scriptbill funnction will do the following: first updates all document based on the current transactional data.
@@ -30482,48 +30198,6 @@ static Base64 = {
 		return done(true);
 	}
 
-	// A note may witness a block it isn't otherwise qualified for (#witnessQualified) when it's naturally
-	// involved in it: the direct transaction counterparty, a referee of the block, or the market note the
-	// block settles against (an exchangeNote/productNote controller, naturally confirming that note's state
-	// on every block that moves against it). Direct involvement already proves legitimacy, so these bypass
-	// the generic stake/age/peer gate. vb is the witnessing note's own witness-entry block (the same object
-	// #witnessQualified is checked against), not necessarily the currently logged-in note.
-	static async #naturalWitness(block, vb) {
-		try {
-			if (!block || !vb) return false;
-
-			// direct counterparty: somewhere on vb's chain is a block that reference-links to this one
-			// (referenceID is set to the counterparty's blockID whenever a note responds to another
-			// note's block - e.g. a RECIEVE pointing back at the SEND it answers).
-			if (vb.chainTag) {
-				const linked = await this.#blockRows({ referenceID: block.blockID, "raw->>chainTag": vb.chainTag }, "raw").catch(() => null);
-				if (linked && linked.length) return true;
-			}
-			if (block.referenceID && block.referenceID === vb.blockID) return true;
-
-			// referee: vb's wallet is named as this block's referral beneficiary (same check as
-			// openReferral, done here against vb instead of the logged-in note so it works for any
-			// witnessing note, not just the one currently signed in).
-			if (vb.walletID && block.refereeKey && block.refereeRef
-				&& block.refereeTag === await this.#refereeTagFor(vb.walletID)) {
-				try {
-					const raw = await this.decrypt(block.refereeKey, vb.walletID);
-					const k = this.isJsonable(raw) ? JSON.parse(raw) : null;
-					if (k && k.refereeKey && k.blockRef === block.blockRef
-						&& (await this.#publicKeyOf(k.refereeKey)) === block.refereeRef) return true;
-				} catch (_) {}
-			}
-
-			// exchangeNote / productNote controller: vb IS the market note this block settles against.
-			if (block.exchangeNote && block.exchangeNote.noteType && vb.noteType === block.exchangeNote.noteType) return true;
-			if (block.productNote && (
-				(block.productNote.noteType && vb.noteType === block.productNote.noteType) ||
-				(block.productNote.exchangeID && vb.noteAddress === block.productNote.exchangeID)
-			)) return true;
-		} catch (e) { console.error(e); }
-		return false;
-	}
-
 	static async #validWitness(block, w, seenTags) {
 		if (!w || typeof w !== "object" || !w.verifyID || !w.Sign) return false;
 		if (w.blockID !== block.blockID || w.blockHash !== block.blockHash) return false;
@@ -30535,7 +30209,7 @@ static Base64 = {
 		if (!vb.chainTag || vb.chainTag === block.chainTag || seenTags.has(vb.chainTag)) return false;   // one entry per note, none on your own blocks
 		const ok = await this.Verify(w.Sign, vb.blockKey, this.#witnessText(block.blockID, block.blockHash, w.verifyID, w.verifyTime));
 		if (!ok) return false;
-		if (!(await this.#naturalWitness(block, vb)) && !(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
+		if (!(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
 		seenTags.add(vb.chainTag);
 		return true;
 	}
@@ -30647,12 +30321,8 @@ static Base64 = {
 			let signed = !!held;
 			if (!held && block.witnesses.length < this.#WITNESS_MAX) {
 				const verifyTime = String(this.currentTime());
-				// Natural witnesses (counterparty, referee, exchangeNote/productNote controller) qualify
-				// outright; everyone else still needs to clear the generic stake/age/peer bar.
-				if (!(await this.#naturalWitness(block, mine))) {
-					const q = await this.#witnessQualified(mine, verifyTime);
-					if (!q.ok) return;   // this note doesn't qualify to witness yet
-				}
+				const q = await this.#witnessQualified(mine, verifyTime);
+				if (!q.ok) return;   // this note doesn't qualify to witness yet
 				const entry = { verifyID: mine.blockID, verifyTime, blockID: block.blockID, blockHash: block.blockHash };
 				entry.Sign = await this.Sign(this.#note.blockKey,
 					this.#witnessText(entry.blockID, entry.blockHash, entry.verifyID, entry.verifyTime));
@@ -38425,152 +38095,56 @@ static Base64 = {
 		}
 	}
 
-	// opts: { port = 8443, host = "0.0.0.0", setupSchema = false }. setupSchema runs this.schema against
-	// a brand new database automatically; leave it off against a database you already set up yourself
-	// (or a live one - this.schema drops and recreates every table).
-	static async startWebSocketServer(databaseUrl, jwt_secret = "", opts = {}){
-		const { port = 8443, host = "0.0.0.0", setupSchema = false } = opts || {};
+	static async startWebSocketServer(databaseUrl, jwt_secret = ""){
+		const {WebSocketServer} = require("ws");
+		const express 			= require("express");
+		const {createServer}	= require("http");
+		const { Pool, Client }			= require('pg');
+		const jwt 				= require('jsonwebtoken');
+		const bcrypt 			= require('bcrypt');
+		const { EventEmitter } = require('events');
 
-		// ── 1. dependencies - fail fast with something actionable instead of a bare require() crash ──
-		let WebSocketServer, express, createServer, Pool, Client, jwt, bcrypt, EventEmitter;
-		try {
-			({ WebSocketServer } = require("ws"));
-			express 			= require("express");
-			({ createServer } 	= require("http"));
-			({ Pool, Client } 	= require("pg"));
-			jwt 				= require("jsonwebtoken");
-			bcrypt 				= require("bcrypt");
-			({ EventEmitter } 	= require("events"));
-		} catch (e) {
-			console.error("startWebSocketServer: a required package is missing (" + e.message + ").");
-			console.error("Run: npm install ws express pg jsonwebtoken bcrypt");
-			return false;
-		}
-		if (!databaseUrl) {
-			console.error("startWebSocketServer: no databaseUrl given - pass your Postgres connection string.");
-			return false;
-		}
-		if (!jwt_secret) console.warn("startWebSocketServer: no jwt_secret given - every request will be treated as 'anon'.");
-
-		// ── 2. is Postgres actually there, and does it already have the schema this server needs? ──
-		{
-			const probe = new Client({ connectionString: databaseUrl });
-			try {
-				await probe.connect();
-				await probe.query("SELECT 1");
-			} catch (e) {
-				console.error("startWebSocketServer: couldn't reach Postgres at that databaseUrl - " + e.message);
-				try { await probe.end(); } catch (_) {}
-				return false;
-			}
-			let hasSchema = false;
-			try {
-				const { rows } = await probe.query(`SELECT to_regclass('public.blocks') AS t`);
-				hasSchema = !!(rows[0] && rows[0].t);
-			} catch (_) {}
-			if (!hasSchema) {
-				if (setupSchema) {
-					try {
-						console.log("startWebSocketServer: 'blocks' table not found - setting up Scriptbill.schema on this database ...");
-						await probe.query(this.schema);
-						console.log("Schema created.");
-					} catch (e) {
-						console.error("startWebSocketServer: couldn't create the schema automatically - " + e.message);
-						try { await probe.end(); } catch (_) {}
-						return false;
-					}
-				} else {
-					console.error("startWebSocketServer: the 'blocks' table isn't there. Run Scriptbill.schema against this "
-						+ "database yourself first (psql or any SQL console), or call startWebSocketServer(databaseUrl, jwt_secret, "
-						+ "{ setupSchema: true }) to have it done automatically on a fresh database.");
-					try { await probe.end(); } catch (_) {}
-					return false;
-				}
-			}
-			try { await probe.end(); } catch (_) {}
-		}
-
-		// ── 3. where is this machine reachable? Best effort: this can't prove inbound reachability (that
-		// needs an external probe this function doesn't make), only report addresses worth checking. ──
-		try {
-			const os = require("os");
-			const locals = [];
-			for (const addrs of Object.values(os.networkInterfaces())) {
-				for (const a of addrs || []) if (!a.internal && a.family === "IPv4") locals.push(a.address);
-			}
-			if (locals.length) console.log("Local interface address(es): " + locals.join(", "));
-			let publicIP = null;
-			try {
-				const res = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(4000) });
-				if (res.ok) publicIP = (await res.json()).ip;
-			} catch (_) {}
-			if (publicIP) {
-				console.log(`Public IP looks like ${publicIP}. For other notes to reach this server, point their `
-					+ `noteServer at something like http://${publicIP}:${port} (or a domain pointed at it) and make `
-					+ `sure this port is forwarded/open on your router and firewall - this check only reports your `
-					+ `current outbound address, it can't confirm inbound reachability by itself.`);
-			} else {
-				console.warn("Couldn't determine a public IP automatically (no internet access, or the lookup failed). "
-					+ "If this server needs to be reachable by others, confirm its public address and port forwarding yourself.");
-			}
-		} catch (e) { console.warn("Address check skipped: " + e.message); }
-
-		// ── 4. wiring ──
 		const changeEmitter = new EventEmitter();
 
 		async function startListener() {
 			const listener = new Client({ connectionString: databaseUrl });
-			try {
-				await listener.connect();
-				await listener.query("LISTEN table_changes");
-			} catch (e) {
-				console.error("startWebSocketServer: realtime LISTEN failed - " + e.message);
-				setTimeout(startListener, 2000);
-				return;
-			}
-			listener.on("notification", (msg) => {
-				try { changeEmitter.emit("change", JSON.parse(msg.payload)); } catch (e) { console.error(e); }
+			await listener.connect();
+			await listener.query('LISTEN table_changes');
+			listener.on('notification', (msg) => {
+				const payload = JSON.parse(msg.payload);
+				changeEmitter.emit('change', payload);
 			});
-			listener.on("error", () => setTimeout(startListener, 1000)); // reconnect
+			listener.on('error', () => setTimeout(startListener, 1000)); // reconnect
 		}
 		startListener();
 
 		const pool 				= new Pool({ connectionString: databaseUrl });
+		const wss = new WebSocketServer({port: 443});
 		const app = express();
 		app.use(express.json());
+		console.log("Scriptbill Server running at port 444");
 
-		// Relay Postgres changes to matching subscribers. The trigger's NOTIFY payload only carries the
-		// table/type/row id (NOTIFY is capped at 8000 bytes, and a block row can be much bigger than
-		// that), so the full row is re-fetched here before it goes out to any websocket.
-		changeEmitter.on('change', async (change) => {
-			try {
-				let record = null, old_record = null;
-				if (change.type !== 'DELETE' && change.id != null) {
-					const { rows } = await pool.query(`SELECT * FROM "${change.table}" WHERE id = $1`, [change.id]);
-					record = rows[0] || null;
-				} else if (change.id != null) {
-					old_record = { id: change.id };
-				}
-				for (const [topic, subs] of this.#channels) {
-					for (const sub of subs) {
-						if (!sub || !sub.ws || sub.ws.readyState !== sub.ws.OPEN) continue;
-						const match = (sub.filters || []).some(f => f && f.table === change.table && (f.event === '*' || f.event === change.type));
-						if (!match) continue;
-						sub.ws.send(JSON.stringify({
-							topic, event: 'postgres_changes', ref: null,
-							payload: {
-								data: {
-									table: change.table,
-									type: change.type,
-									record, old_record,
-									commit_timestamp: change.commit_timestamp,
-								},
-								ids: sub.ids || [],
-							},
-						}));
-					}
-				}
-			} catch (e) { console.error("realtime relay:", e); }
+		// relay Postgres changes to matching subscribers
+		changeEmitter.on('change', (change) => {
+		for (const [topic, subs] of this.#channels ) {
+			for (const { ws, filters } of subs) {
+			const match = filters.some(f =>
+				f.table === change.table &&
+				(f.event === '*' || f.event === change.type)
+			);
+			if (!match) continue;
+			ws.send(JSON.stringify([null, null, topic, 'postgres_changes', {
+				data: {
+				table: change.table,
+				type: change.type,
+				record: change.record,
+				old_record: change.old_record,
+				commit_timestamp: change.commit_timestamp,
+				},
+				ids: [],
+			}]));
+			}
+		}
 		});
 
 		function authMiddleware(req, res, next) {
@@ -38657,10 +38231,6 @@ static Base64 = {
 
 			return [...baseCols, ...embedCols].join(',');
 		}
-
-		// fkMap stays {} forever (and every nested select=...,related(...) request fails with "No
-		// relationship found") unless this actually runs - it was defined above but never called.
-		await loadForeignKeys().catch((e) => console.error("startWebSocketServer: couldn't load foreign keys - " + e.message));
 
 		app.use(authMiddleware);
 
@@ -38760,41 +38330,23 @@ static Base64 = {
 			res.json({ access_token, token_type: 'bearer', user: { id: user.id, email: user.email } });
 		});
 
-		// One HTTP server for everything (REST, auth, and the realtime websocket upgrade), the way the
-		// supabase-js client expects: it derives /rest/v1, /auth/v1 and /realtime/v1/websocket from a
-		// single base URL, so they all need to live on the same host and port.
-		const server = createServer(app);
-		const wss = new WebSocketServer({ server, path: "/realtime/v1/websocket" });
-
-		await new Promise((resolve) => server.listen(port, host, resolve));
-		console.log(`Scriptbill server listening on ${host}:${port} (REST at /rest/v1, auth at /auth/v1, `
-			+ `realtime at /realtime/v1/websocket - point noteServer at this one address for all three).`);
-
 		wss.on("connection", (ws)=>{
 			console.log("Client just Connected");
 
 			//listen to message eevent on the client
 			ws.on("message", (messageString)=>{
-				let message;
-				try { message = JSON.parse(messageString); } catch (e) { return; }
+				const message = JSON.parse(messageString);
 				const {topic, event, payload, ref } = message;
 
 				console.log(`We just got an event ${event} on a topic ${topic}`);
 
 				switch(event){
-					case "phx_join": {
+					case "phx_join":
 						if(! this.#channels.has(topic)){
 							this.#channels.set(topic, new Set());
 						}
 
-						// postgres_changes filters come in the join payload's config (supabase-js v2 shape);
-						// a plain broadcast/presence channel has none of this, which is fine - filters just
-						// stays empty and this subscriber simply never matches a postgres_changes event.
-						const configured = (payload && payload.config && payload.config.postgres_changes) || [];
-						const filters = configured.map((f, i) => ({ id: i, event: f.event || "*", table: f.table, schema: f.schema || "public" }));
-						const ids = filters.map((f) => f.id);
-
-						this.#channels.get(topic).add({ ws, filters, ids });
+						this.#channels.get(topic).add(ws);
 
 						//associate the topic with the socket for easy clean up
 						if( ! ws.subscribedTopics) {
@@ -38803,16 +38355,14 @@ static Base64 = {
 
 						ws.subscribedTopics.add(topic);
 
-						//acknowledge successful join - echo back the postgres_changes list with the ids this
-						//server will tag matching change events with, same shape the real client expects.
+						//acknowledge successful join
 						ws.send(JSON.stringify({
 							topic,
 							event: "phx_reply",
-							payload: {status: "ok", response: { postgres_changes: filters }},
+							payload: {status: "ok", response: {}},
 							ref
 						}))
 						break;
-					}
 					
 					case "heartbeat" :
 						if( topic == "phoenix"){
@@ -38825,13 +38375,13 @@ static Base64 = {
 						}
 						break;
 
-					case "broadcast": {
-						const subscribers = this.#channels.get(topic);
+					case "broadcast":
+						const subscribers = channels.get(topic);
 
 						if(subscribers){
-							subscribers.forEach((sub)=>{
-								if(sub.ws !== ws && sub.ws.readyState == sub.ws.OPEN){
-									sub.ws.send(JSON.stringify({
+							subscribers.forEach((client)=>{
+								if(client !== ws && client.readyState == client.OPEN){
+									client.send(JSON.stringify({
 										topic,
 										event,
 										payload,
@@ -38841,7 +38391,6 @@ static Base64 = {
 							})
 						}
 						break;
-					}
 					
 					case "phx_leave":
 						this.#cleanupClientFromTopic(ws, topic)
@@ -38879,7 +38428,7 @@ static Base64 = {
 		const subscribers = this.#channels.get(topic);
 
 		if( subscribers ){
-			for (const sub of subscribers) if (sub.ws === socket) subscribers.delete(sub);
+			subscribers.delete(ws);
 
 			if(subscribers.size === 0 ){
 				this.#channels.delete(topic);
@@ -39429,13 +38978,8 @@ static Base64 = {
 					
 			if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 				this.#note = await this.#getCurrentNote();
-
-			// budgetID is a signing field; ask for the PIN before using it as a key.
-			if( this.#note && this.#note.__pinVault ){
-				this.#note = await this.#ensureUnlocked( this.#note );
-				if( ! this.#note ) return null;
-			}
-
+			
+			
 			if( ! this.productConfig.totalUnits || this.productConfig.totalUnits < this.productConfig.units )
 				this.productConfig.totalUnits = this.productConfig.units;
 
@@ -39903,14 +39447,8 @@ static Base64 = {
 	static async employScriptbillWorker( budgetID, workerNote ){
 		//console.log("employScriptbillWorker running " + this.funcUp[ this.funcUp.length] );
 		this.funcUp[ this.funcUp.length] = "employScriptbillWorker";
-		if( !this.#note && this.s.currentNote )
-			this.#note = await this.#getCurrentNote();
-		if( this.#note && this.#note.__pinVault ){
-			this.#note = await this.#ensureUnlocked( this.#note );
-		}
-		// was "noteBugdets" (typo) above, which is always undefined and made this always return false
-		if( ! this.#note || ! this.#note.noteBudgets  || ! this.#note.noteBudgets.length || ! this.#note.noteBudgets.includes( budgetID ) ) return false;
-
+		if( ! this.#note || ! this.#note.noteBugdets  || ! this.#note.noteBudgets.length || ! this.#note.noteBudgets.includes( budgetID ) ) return false;
+		
 		this.budgetID = budgetID;
 		let budgetBlock = await this.getTransBlock();
 		budgetBlock 	= budgetBlock[ budgetBlock.length - 1 ];
@@ -40054,17 +39592,11 @@ static Base64 = {
 		console.log(`Inside create item`)		
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-
+		
 		if( ! this.#note ) return false;
-		// noteBudgets/budgetID are signing fields; if the note is PIN-locked they're not on this.#note yet.
-		if( this.#note.__pinVault ) {
-			this.#note = await this.#ensureUnlocked( this.#note );
-			if( ! this.#note ) return false;
-		}
 		console.log("note 1");
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length || ! this.#note.budgetID ){
 			this.errorMessage("Only notes that has budgets can update an Item on a budget");
-			return false;
 		}
 		console.log("note 2");
 		
@@ -40211,18 +39743,11 @@ static Base64 = {
 				
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-
-		if( ! this.#note ) return false;
-		if( this.#note.__pinVault ) {
-			this.#note = await this.#ensureUnlocked( this.#note );
-			if( ! this.#note ) return false;
-		}
-
+		
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length ){
 			this.errorMessage("Only notes that has budgets can update an Item on a budget");
-			return false;
 		}
-
+		
 		this.#budgetSecret 			= false;
 		
 		for( let x = 0; x < this.#note.noteBudgets.length; x++ ){
@@ -40280,18 +39805,11 @@ static Base64 = {
 				
 		if( !this.#note && this.s.currentNote )
 			this.#note = await this.#getCurrentNote();
-
-		if( ! this.#note ) return false;
-		if( this.#note.__pinVault ) {
-			this.#note = await this.#ensureUnlocked( this.#note );
-			if( ! this.#note ) return false;
-		}
-
+		
 		if( ! this.#note.noteBudgets || ! this.#note.noteBudgets.length ){
 			this.errorMessage("Only notes that has budgets can remove an Item on a budget");
-			return false;
 		}
-
+		
 		this.#budgetSecret 			= false;
 		
 		for( let x = 0; x < this.#note.noteBudgets.length; x++ ){
@@ -40369,18 +39887,10 @@ static Base64 = {
 					
 			if( ! this.#note && this.s.currentNote )
 				this.#note = await this.#getCurrentNote();
-
-			// below this point note.noteBudgets gets setPrivateKey'd directly (to check whether an existing
-			// budget matches budgetConfig.budgetID) and a fresh private budgetID may get pushed onto it for a
-			// governmental budget — both need the real keys, not the locked note's public placeholders.
-			if( ! note && this.#note && this.#note.__pinVault ){
-				this.#note = await this.#ensureUnlocked( this.#note );
-				if( ! this.#note ) return false;
-			}
-
+			
 			if( ! note && this.#note )
 				note 		= JSON.parse( JSON.stringify( this.#note ));
-
+			
 			//////alert(" Create Budget Running");
 			
 			let testType 	= note.noteType.slice( 0, note.noteType.lastIndexOf("CRD"));
@@ -40693,15 +40203,15 @@ static Base64 = {
 			if( ! this.#note && this.s.currentNote ){
 				this.#note = await this.#getCurrentNote();
 			}
-
+			
 			if( ! this.#note || ! this.#note.budgetID ){
 				return false;
-			}
-			// this only looks the budget up (to see if there's anything to invest in), it doesn't sign
-			// anything here, so the public form is enough; no need to ask for the PIN for a background check.
-			let budgetID 		= await this.#budgetPubOf( this.#note );
+			}		
+			var id 				= await this.generateKey(10);
+			await this.setPrivateKey( this.#note.budgetID, id );
+			let budgetID 		= await this.getPublicKey(id);
 			let budgetBlock 	= await this.getCurrentBudgetBlock( budgetID );
-
+			
 			if( ! budgetBlock || ! budgetBlock.agreement || ! budgetBlock.agreement.budgetType )
 				return;
 			
@@ -40798,17 +40308,15 @@ static Base64 = {
 			this.#note = await this.#getCurrentNote();
 		
 		if( ! this.#note || ! this.#note.budgetID ) return false;
-
-		// this looks blocks up by their (public) budgetID, not by signing with it, so always use the
-		// public form here even if the note happens to be unlocked and holding the private key.
-		this.budgetID = await this.#budgetPubOf( this.#note );
+		
+		this.budgetID = this.#note.budgetID;
 		let budgetBlocks = await this.getTransBlock();
-
+		
 		if( ! budgetBlocks.length ) {
 			this.errorMessage("No Budget Block(s) is Found. Create a Budget and Try again ");
 			return false;
 		}
-
+		
 		return budgetBlocks;
 	}
 	
@@ -40820,22 +40328,20 @@ static Base64 = {
 		let response = JSON.parse( JSON.stringify( this.response ) );
 		
 		//get the budget ID of the current stock to know if the current product block belongs to the current budget.
-		// these are lookups by the budget's public ID, not signing, so always resolve to the public form.
-		let budgetPubID = await this.#budgetPubOf( this.#note );
-		this.budgetID 	= budgetPubID;
+		this.budgetID 	= this.#note.budgetID;
 		let budgetBlock	= await this.getTransBlock();
-
+		
 		//this may show that the current budget have been updated by the note that created this
 		//budget, so we check the update budget transaction.
 		if( ! budgetBlock.length ){
-			this.budgetID 	= budgetPubID;
+			this.budgetID 	= this.#note.budgetID;			
 			this.transType 	= "UPDATEBUDGET";
 			budgetBlock		= await this.getTransBlock();
 			
 			//this shows that the budget is not existence in the netowrk so we abort the
 			//transaction.
 			if( ! budgetBlock.length ) {
-				this.errorMessage( "This Stock note with budget ID: " + budgetPubID + " appears to be invalid! Budget Associated with the stock was not found. Please contact the company you bought this stock from for assistance.");
+				this.errorMessage( "This Stock note with budget ID: " + this.#note.budgetID + " appears to be invalid! Budget Associated with the stock was not found. Please contact the company you bought this stock from for assistance."); 
 				return false;
 			}
 			else {
@@ -40977,12 +40483,7 @@ static Base64 = {
 		
 		if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 			this.#note = await this.#getCurrentNote();
-
-		if( this.#note && this.#note.__pinVault ){
-			this.#note = await this.#ensureUnlocked( this.#note );
-			if( ! this.#note ) return false;
-		}
-
+		
 		if( ! this.#note || this.#note.noteType.lastIndexOf( "STK" ) != ( this.#note.noteType.length - 3 ) ) {
 			this.errorMessage("Only Scriptbill Stock Note Can Sell a Scriptbill Stock");
 			return false;
@@ -41003,9 +40504,9 @@ static Base64 = {
 			return false;
 		}
 		
-		this.budgetID 		= await this.#budgetPubOf( this.#note );   // lookup, not signing: always the public form
+		this.budgetID 		= this.#note.budgetID;
 		let budgetBlocks  	= await this.getTransBlock();
-
+				
 		if( ! budgetBlocks.length && ! budgetBlocks[0].agreement && ! budgetBlocks[0].agreement.value ){
 			this.errorMessage("Your Stock note doesn't Appear to Be Valid. No Budget Block Was Found Associated With The Budget ID on this Note!");
 			return false;
@@ -41211,12 +40712,7 @@ static Base64 = {
 		
 		if( ( ! this.#note && this.s.currentNote ) || ( this.s.currentNote &&    ! this.s.currentNote.includes( this.#note.walletID ) && ! this.s.currentNote.includes( this.#note.noteAddress ) && ! this.#isExchangeMarketMining ) || ( ! this.#isExchangeMarketMining && ! this.#note && this.s.currentNote ))
 			this.#note = await this.#getCurrentNote();
-
-		if( this.#note && this.#note.__pinVault ){
-			this.#note = await this.#ensureUnlocked( this.#note );
-			if( ! this.#note ) return false;
-		}
-
+		
 		if( ! this.#note || await this.testNoteType( "BND", this.#note ) ) return false;
 		
 		if( this.#note.noteValue < bondValue ){
