@@ -560,8 +560,51 @@ BEGIN
     END LOOP;
 END $$;
 
+-- anon/authenticated already exist on a real Supabase project; a plain self-hosted Postgres doesn't
+-- have them, so the GRANT below would fail there without this.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
+        CREATE ROLE anon NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
+        CREATE ROLE authenticated NOLOGIN;
+    END IF;
+END $$;
+
 GRANT DELETE ON public.blocks, public.exchange_notes, public.budgets, public.products,
                 public.adverts, public.agreements TO anon, authenticated;
+
+-- ============================================================
+-- REALTIME CHANGE NOTIFICATIONS (for a self-hosted startWebSocketServer)
+-- NOTIFY is capped at 8000 bytes and a block row can be much bigger, so only enough to look the row
+-- back up goes through the notification; startWebSocketServer re-fetches the full row before relaying
+-- it to subscribed websocket clients. A live server that already has the rest of this schema only
+-- needs this block added - it doesn't touch any existing table.
+-- ============================================================
+CREATE OR REPLACE FUNCTION public.sb_notify_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    rec RECORD := COALESCE(NEW, OLD);
+BEGIN
+    PERFORM pg_notify('table_changes', json_build_object(
+        'table', TG_TABLE_NAME,
+        'type', TG_OP,
+        'id', rec.id,
+        'commit_timestamp', NOW()
+    )::text);
+    RETURN rec;
+END;
+$$;
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements','notes'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_notify ON public.%I', t, t);
+        EXECUTE format('CREATE TRIGGER trg_%s_notify AFTER INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.sb_notify_change()', t, t);
+    END LOOP;
+END $$;
 `;
 
 	/**
@@ -11708,8 +11751,21 @@ static Base64 = {
 
 	static async runWebSocket(block, url){
 
-		if(supabase)
+		if(supabase){
+			//url used to be dropped entirely here, so a note's own custom server (passed in as this.#note.noteServer,
+			//"url - key" when it's something other than the default) never got a client of its own; runSupabase loops
+			//over this.supabases, so just making sure that client exists is enough to have it picked up below.
+			//createClient(false) first guarantees this.supabase (the real default) is set before we ever call
+			//createClient(true, ...) for the custom server, so isNote=true can't accidentally become the default.
+			if( typeof url === 'string' && url.includes(' - ') ){
+				let [ ownURL, ownKey ] = url.split(' - ').map((s) => (s || '').trim());
+				if( ownURL && ownKey ){
+					this.createClient();
+					this.createClient( true, ownURL, ownKey );
+				}
+			}
 			return this.runSupabase(block);
+		}
 
 		console.warn("supabase not found, ", supabase )
 		return false;
@@ -18685,6 +18741,23 @@ static Base64 = {
 			if( main ){
 				this.saveBlock( response, main );
 			}
+
+			//storing directly to the note's own server, when it's something other than the default (a
+			//self-hosted server the note's owner configured). Same "url - key" convention #clientsForBlock
+			//already uses for response.noteServer, since that's where a note's noteServer ends up baked in.
+			//createClient(isNote, url, key) with isNote=false only actually builds a client for that url/key
+			//the FIRST time ever (this.supabase caches and short-circuits every later isNote=false call) -
+			//isNote=true is the escape hatch that's meant for exactly this: a distinct, non-default client.
+			{
+				let ownServer = ( response && response.noteServer ) || ( note && note.noteServer );
+				if( typeof ownServer === 'string' && ownServer.includes(' - ') ){
+					let [ ownURL, ownKey ] = ownServer.split(' - ').map((s) => (s || '').trim());
+					if( ownURL && ownKey ){
+						const ownClient = this.createClient( true, ownURL, ownKey );
+						if( ownClient ) this.saveBlock( response, ownClient );
+					}
+				}
+			}
 			if( response.exchangeNote && response.exchangeNote.exchangeID && response.exBlockID ){
 				var string 		= response.exchangeNote.exchangeID;
 				trivKey 			= await this.hashed( string );
@@ -18758,10 +18831,12 @@ static Base64 = {
 						this.l[ noteID + "ExchangeNoteTime"] = response.transTime;
 					}
 				}
-				//storing directly to the product note server.
-
+				//storing directly to the product note server. isNote=true so this always builds a client for
+				//this specific server (main = this.createClient() above already guarantees the real default
+				//is set, so isNote=true here can't accidentally become it); isNote=false would otherwise just
+				//keep returning that same cached default once anything has created it in this session.
 				if( response.productNote && response.productNote.noteServer && response.productNote.noteKey ){
-					const client = this.createClient(false, response.productNote.noteServer, response.productNote.noteKey );
+					const client = this.createClient(true, response.productNote.noteServer, response.productNote.noteKey );
 
 					if(client){
 						this.saveBlock(response, client)
@@ -18812,8 +18887,9 @@ static Base64 = {
 					}
 				}
 
-				//storing directly to the exchange note server.
-				const client = this.createClient(false, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
+				//storing directly to the exchange note server. isNote=true for the same reason as the product
+				//note block above - isNote=false would just keep returning the cached default client here.
+				const client = this.createClient(true, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
 
 				if(client){
 					this.saveBlock(response, client)
@@ -22464,7 +22540,33 @@ static Base64 = {
 			return false;
 		}
 	}
-	
+
+	// Convenience wrapper for the "keep witnessed blocks on Drive only" preference, read back by
+	// #driveOnlyPref off note.accountData at logout. Goes through setAccountData, same as any other
+	// accountData change, so it's broadcast and hash-secured by a proper UPDATE transaction rather than
+	// just sitting unsigned in local storage.
+	static async setDriveOnly( on = true ){
+		try {
+			if( ! this.#note && this.s.currentNote )
+				this.#note = await this.#getCurrentNote();
+
+			if( ! this.#note )
+				return false;
+
+			let accountData 	= await this.getAccountData();
+			let own 			= accountData[ this.#note.noteAddress ];
+			own 				= ( typeof own == 'string' && this.isJsonable( own ) ) ? JSON.parse( own ) : ( own || {} );
+			own.driveOnly 		= !!on;
+			accountData[ this.#note.noteAddress ] = own;
+
+			return await this.setAccountData( accountData );
+		} catch(e){
+			this.errorMessage(e.toString());
+			console.error(e);
+			return false;
+		}
+	}
+
 	//Scriptbill is the legal function for generating transaction blocks in the network.
 	//to test if a block is not generated using the function the Scriptbill verify block function filter that out.
 	//Scriptbill funnction will do the following: first updates all document based on the current transactional data.
@@ -38315,56 +38417,152 @@ static Base64 = {
 		}
 	}
 
-	static async startWebSocketServer(databaseUrl, jwt_secret = ""){
-		const {WebSocketServer} = require("ws");
-		const express 			= require("express");
-		const {createServer}	= require("http");
-		const { Pool, Client }			= require('pg');
-		const jwt 				= require('jsonwebtoken');
-		const bcrypt 			= require('bcrypt');
-		const { EventEmitter } = require('events');
+	// opts: { port = 8443, host = "0.0.0.0", setupSchema = false }. setupSchema runs this.schema against
+	// a brand new database automatically; leave it off against a database you already set up yourself
+	// (or a live one - this.schema drops and recreates every table).
+	static async startWebSocketServer(databaseUrl, jwt_secret = "", opts = {}){
+		const { port = 8443, host = "0.0.0.0", setupSchema = false } = opts || {};
 
+		// ── 1. dependencies - fail fast with something actionable instead of a bare require() crash ──
+		let WebSocketServer, express, createServer, Pool, Client, jwt, bcrypt, EventEmitter;
+		try {
+			({ WebSocketServer } = require("ws"));
+			express 			= require("express");
+			({ createServer } 	= require("http"));
+			({ Pool, Client } 	= require("pg"));
+			jwt 				= require("jsonwebtoken");
+			bcrypt 				= require("bcrypt");
+			({ EventEmitter } 	= require("events"));
+		} catch (e) {
+			console.error("startWebSocketServer: a required package is missing (" + e.message + ").");
+			console.error("Run: npm install ws express pg jsonwebtoken bcrypt");
+			return false;
+		}
+		if (!databaseUrl) {
+			console.error("startWebSocketServer: no databaseUrl given - pass your Postgres connection string.");
+			return false;
+		}
+		if (!jwt_secret) console.warn("startWebSocketServer: no jwt_secret given - every request will be treated as 'anon'.");
+
+		// ── 2. is Postgres actually there, and does it already have the schema this server needs? ──
+		{
+			const probe = new Client({ connectionString: databaseUrl });
+			try {
+				await probe.connect();
+				await probe.query("SELECT 1");
+			} catch (e) {
+				console.error("startWebSocketServer: couldn't reach Postgres at that databaseUrl - " + e.message);
+				try { await probe.end(); } catch (_) {}
+				return false;
+			}
+			let hasSchema = false;
+			try {
+				const { rows } = await probe.query(`SELECT to_regclass('public.blocks') AS t`);
+				hasSchema = !!(rows[0] && rows[0].t);
+			} catch (_) {}
+			if (!hasSchema) {
+				if (setupSchema) {
+					try {
+						console.log("startWebSocketServer: 'blocks' table not found - setting up Scriptbill.schema on this database ...");
+						await probe.query(this.schema);
+						console.log("Schema created.");
+					} catch (e) {
+						console.error("startWebSocketServer: couldn't create the schema automatically - " + e.message);
+						try { await probe.end(); } catch (_) {}
+						return false;
+					}
+				} else {
+					console.error("startWebSocketServer: the 'blocks' table isn't there. Run Scriptbill.schema against this "
+						+ "database yourself first (psql or any SQL console), or call startWebSocketServer(databaseUrl, jwt_secret, "
+						+ "{ setupSchema: true }) to have it done automatically on a fresh database.");
+					try { await probe.end(); } catch (_) {}
+					return false;
+				}
+			}
+			try { await probe.end(); } catch (_) {}
+		}
+
+		// ── 3. where is this machine reachable? Best effort: this can't prove inbound reachability (that
+		// needs an external probe this function doesn't make), only report addresses worth checking. ──
+		try {
+			const os = require("os");
+			const locals = [];
+			for (const addrs of Object.values(os.networkInterfaces())) {
+				for (const a of addrs || []) if (!a.internal && a.family === "IPv4") locals.push(a.address);
+			}
+			if (locals.length) console.log("Local interface address(es): " + locals.join(", "));
+			let publicIP = null;
+			try {
+				const res = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(4000) });
+				if (res.ok) publicIP = (await res.json()).ip;
+			} catch (_) {}
+			if (publicIP) {
+				console.log(`Public IP looks like ${publicIP}. For other notes to reach this server, point their `
+					+ `noteServer at something like http://${publicIP}:${port} (or a domain pointed at it) and make `
+					+ `sure this port is forwarded/open on your router and firewall - this check only reports your `
+					+ `current outbound address, it can't confirm inbound reachability by itself.`);
+			} else {
+				console.warn("Couldn't determine a public IP automatically (no internet access, or the lookup failed). "
+					+ "If this server needs to be reachable by others, confirm its public address and port forwarding yourself.");
+			}
+		} catch (e) { console.warn("Address check skipped: " + e.message); }
+
+		// ── 4. wiring ──
 		const changeEmitter = new EventEmitter();
 
 		async function startListener() {
 			const listener = new Client({ connectionString: databaseUrl });
-			await listener.connect();
-			await listener.query('LISTEN table_changes');
-			listener.on('notification', (msg) => {
-				const payload = JSON.parse(msg.payload);
-				changeEmitter.emit('change', payload);
+			try {
+				await listener.connect();
+				await listener.query("LISTEN table_changes");
+			} catch (e) {
+				console.error("startWebSocketServer: realtime LISTEN failed - " + e.message);
+				setTimeout(startListener, 2000);
+				return;
+			}
+			listener.on("notification", (msg) => {
+				try { changeEmitter.emit("change", JSON.parse(msg.payload)); } catch (e) { console.error(e); }
 			});
-			listener.on('error', () => setTimeout(startListener, 1000)); // reconnect
+			listener.on("error", () => setTimeout(startListener, 1000)); // reconnect
 		}
 		startListener();
 
 		const pool 				= new Pool({ connectionString: databaseUrl });
-		const wss = new WebSocketServer({port: 443});
 		const app = express();
 		app.use(express.json());
-		console.log("Scriptbill Server running at port 444");
 
-		// relay Postgres changes to matching subscribers
-		changeEmitter.on('change', (change) => {
-		for (const [topic, subs] of this.#channels ) {
-			for (const { ws, filters } of subs) {
-			const match = filters.some(f =>
-				f.table === change.table &&
-				(f.event === '*' || f.event === change.type)
-			);
-			if (!match) continue;
-			ws.send(JSON.stringify([null, null, topic, 'postgres_changes', {
-				data: {
-				table: change.table,
-				type: change.type,
-				record: change.record,
-				old_record: change.old_record,
-				commit_timestamp: change.commit_timestamp,
-				},
-				ids: [],
-			}]));
-			}
-		}
+		// Relay Postgres changes to matching subscribers. The trigger's NOTIFY payload only carries the
+		// table/type/row id (NOTIFY is capped at 8000 bytes, and a block row can be much bigger than
+		// that), so the full row is re-fetched here before it goes out to any websocket.
+		changeEmitter.on('change', async (change) => {
+			try {
+				let record = null, old_record = null;
+				if (change.type !== 'DELETE' && change.id != null) {
+					const { rows } = await pool.query(`SELECT * FROM "${change.table}" WHERE id = $1`, [change.id]);
+					record = rows[0] || null;
+				} else if (change.id != null) {
+					old_record = { id: change.id };
+				}
+				for (const [topic, subs] of this.#channels) {
+					for (const sub of subs) {
+						if (!sub || !sub.ws || sub.ws.readyState !== sub.ws.OPEN) continue;
+						const match = (sub.filters || []).some(f => f && f.table === change.table && (f.event === '*' || f.event === change.type));
+						if (!match) continue;
+						sub.ws.send(JSON.stringify({
+							topic, event: 'postgres_changes', ref: null,
+							payload: {
+								data: {
+									table: change.table,
+									type: change.type,
+									record, old_record,
+									commit_timestamp: change.commit_timestamp,
+								},
+								ids: sub.ids || [],
+							},
+						}));
+					}
+				}
+			} catch (e) { console.error("realtime relay:", e); }
 		});
 
 		function authMiddleware(req, res, next) {
@@ -38451,6 +38649,10 @@ static Base64 = {
 
 			return [...baseCols, ...embedCols].join(',');
 		}
+
+		// fkMap stays {} forever (and every nested select=...,related(...) request fails with "No
+		// relationship found") unless this actually runs - it was defined above but never called.
+		await loadForeignKeys().catch((e) => console.error("startWebSocketServer: couldn't load foreign keys - " + e.message));
 
 		app.use(authMiddleware);
 
@@ -38550,23 +38752,41 @@ static Base64 = {
 			res.json({ access_token, token_type: 'bearer', user: { id: user.id, email: user.email } });
 		});
 
+		// One HTTP server for everything (REST, auth, and the realtime websocket upgrade), the way the
+		// supabase-js client expects: it derives /rest/v1, /auth/v1 and /realtime/v1/websocket from a
+		// single base URL, so they all need to live on the same host and port.
+		const server = createServer(app);
+		const wss = new WebSocketServer({ server, path: "/realtime/v1/websocket" });
+
+		await new Promise((resolve) => server.listen(port, host, resolve));
+		console.log(`Scriptbill server listening on ${host}:${port} (REST at /rest/v1, auth at /auth/v1, `
+			+ `realtime at /realtime/v1/websocket - point noteServer at this one address for all three).`);
+
 		wss.on("connection", (ws)=>{
 			console.log("Client just Connected");
 
 			//listen to message eevent on the client
 			ws.on("message", (messageString)=>{
-				const message = JSON.parse(messageString);
+				let message;
+				try { message = JSON.parse(messageString); } catch (e) { return; }
 				const {topic, event, payload, ref } = message;
 
 				console.log(`We just got an event ${event} on a topic ${topic}`);
 
 				switch(event){
-					case "phx_join":
+					case "phx_join": {
 						if(! this.#channels.has(topic)){
 							this.#channels.set(topic, new Set());
 						}
 
-						this.#channels.get(topic).add(ws);
+						// postgres_changes filters come in the join payload's config (supabase-js v2 shape);
+						// a plain broadcast/presence channel has none of this, which is fine - filters just
+						// stays empty and this subscriber simply never matches a postgres_changes event.
+						const configured = (payload && payload.config && payload.config.postgres_changes) || [];
+						const filters = configured.map((f, i) => ({ id: i, event: f.event || "*", table: f.table, schema: f.schema || "public" }));
+						const ids = filters.map((f) => f.id);
+
+						this.#channels.get(topic).add({ ws, filters, ids });
 
 						//associate the topic with the socket for easy clean up
 						if( ! ws.subscribedTopics) {
@@ -38575,14 +38795,16 @@ static Base64 = {
 
 						ws.subscribedTopics.add(topic);
 
-						//acknowledge successful join
+						//acknowledge successful join - echo back the postgres_changes list with the ids this
+						//server will tag matching change events with, same shape the real client expects.
 						ws.send(JSON.stringify({
 							topic,
 							event: "phx_reply",
-							payload: {status: "ok", response: {}},
+							payload: {status: "ok", response: { postgres_changes: filters }},
 							ref
 						}))
 						break;
+					}
 					
 					case "heartbeat" :
 						if( topic == "phoenix"){
@@ -38595,13 +38817,13 @@ static Base64 = {
 						}
 						break;
 
-					case "broadcast":
-						const subscribers = channels.get(topic);
+					case "broadcast": {
+						const subscribers = this.#channels.get(topic);
 
 						if(subscribers){
-							subscribers.forEach((client)=>{
-								if(client !== ws && client.readyState == client.OPEN){
-									client.send(JSON.stringify({
+							subscribers.forEach((sub)=>{
+								if(sub.ws !== ws && sub.ws.readyState == sub.ws.OPEN){
+									sub.ws.send(JSON.stringify({
 										topic,
 										event,
 										payload,
@@ -38611,6 +38833,7 @@ static Base64 = {
 							})
 						}
 						break;
+					}
 					
 					case "phx_leave":
 						this.#cleanupClientFromTopic(ws, topic)
@@ -38648,7 +38871,7 @@ static Base64 = {
 		const subscribers = this.#channels.get(topic);
 
 		if( subscribers ){
-			subscribers.delete(ws);
+			for (const sub of subscribers) if (sub.ws === socket) subscribers.delete(sub);
 
 			if(subscribers.size === 0 ){
 				this.#channels.delete(topic);
