@@ -560,8 +560,51 @@ BEGIN
     END LOOP;
 END $$;
 
+-- anon/authenticated already exist on a real Supabase project; a plain self-hosted Postgres doesn't
+-- have them, so the GRANT below would fail there without this.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
+        CREATE ROLE anon NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
+        CREATE ROLE authenticated NOLOGIN;
+    END IF;
+END $$;
+
 GRANT DELETE ON public.blocks, public.exchange_notes, public.budgets, public.products,
                 public.adverts, public.agreements TO anon, authenticated;
+
+-- ============================================================
+-- REALTIME CHANGE NOTIFICATIONS (for a self-hosted startWebSocketServer)
+-- NOTIFY is capped at 8000 bytes and a block row can be much bigger, so only enough to look the row
+-- back up goes through the notification; startWebSocketServer re-fetches the full row before relaying
+-- it to subscribed websocket clients. A live server that already has the rest of this schema only
+-- needs this block added - it doesn't touch any existing table.
+-- ============================================================
+CREATE OR REPLACE FUNCTION public.sb_notify_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    rec RECORD := COALESCE(NEW, OLD);
+BEGIN
+    PERFORM pg_notify('table_changes', json_build_object(
+        'table', TG_TABLE_NAME,
+        'type', TG_OP,
+        'id', rec.id,
+        'commit_timestamp', NOW()
+    )::text);
+    RETURN rec;
+END;
+$$;
+
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['blocks','exchange_notes','budgets','products','adverts','agreements','notes'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS trg_%s_notify ON public.%I', t, t);
+        EXECUTE format('CREATE TRIGGER trg_%s_notify AFTER INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.sb_notify_change()', t, t);
+    END LOOP;
+END $$;
 `;
 
 	/**
@@ -6637,6 +6680,12 @@ WITH CHECK (
 								} else if( ! transBlock || ! transBlock[0] || ! transBlock[0].blockID ){
 									this.errorMessage("You Are logging in an invalid version of the note because we could get it's transaction block, please login again with a valid version");
 									return false;
+								} else {
+									// found the current block and it isn't superseded: the note is up to date.
+									// (previously there was no return here, so this - the ordinary, successful -
+									// case fell through to an implicit "undefined", which init() treated as a
+									// failed login with no error message shown at all.)
+									return true;
 								}
 							} else {
 								this.errorMessage("Logging in an invalid note, note initialization ceasing...");
@@ -6645,9 +6694,33 @@ WITH CHECK (
 						}
 						
 						let version = await checkNoteVersion();
-						
+
 						if( ! version ) return false;
-						
+
+						// Restore blocks this note witnessed (not its own chain - that's handled above via
+						// this.#note.block/blocks) so they're available locally again wherever it logs in.
+						// Bundled blocks are used first; if logout pushed them to Drive instead (driveOnly,
+						// to avoid bundling a possibly-large set), pull them back from Drive here. Either
+						// way this is best-effort: losing witnessed blocks doesn't make the note itself
+						// invalid, unlike its own chain blocks above.
+						try {
+							let verifyBlocks = this.#note.verifyBlocks;
+							if( typeof verifyBlocks == 'string' && this.isJsonable( verifyBlocks ) )
+								verifyBlocks = JSON.parse( verifyBlocks );
+
+							if( ( ! Array.isArray( verifyBlocks ) || ! verifyBlocks.length )
+								&& this.#note.verifyBlocksOnDrive && this.#note.accessToken ){
+								verifyBlocks = await this.loadFromDrive( this.#note.accessToken ).catch( () => [] );
+							}
+
+							if( Array.isArray( verifyBlocks ) && verifyBlocks.length ){
+								for( const b of verifyBlocks ){
+									if( b && b.blockID ) await this.#witnessPut( b );
+								}
+							}
+						} catch( e ){ console.error( e ); }
+						delete this.#note.verifyBlocks;
+						delete this.#note.verifyBlocksOnDrive;
 
 						/* if( this.response && this.response.transType == "SPLIT" ){
 							details 			= 	JSON.parse( JSON.stringify( this.response ) );
@@ -11675,8 +11748,21 @@ static Base64 = {
 
 	static async runWebSocket(block, url){
 
-		if(supabase)
+		if(supabase){
+			//url used to be dropped entirely here, so a note's own custom server (passed in as this.#note.noteServer,
+			//"url - key" when it's something other than the default) never got a client of its own; runSupabase loops
+			//over this.supabases, so just making sure that client exists is enough to have it picked up below.
+			//createClient(false) first guarantees this.supabase (the real default) is set before we ever call
+			//createClient(true, ...) for the custom server, so isNote=true can't accidentally become the default.
+			if( typeof url === 'string' && url.includes(' - ') ){
+				let [ ownURL, ownKey ] = url.split(' - ').map((s) => (s || '').trim());
+				if( ownURL && ownKey ){
+					this.createClient();
+					this.createClient( true, ownURL, ownKey );
+				}
+			}
 			return this.runSupabase(block);
+		}
 
 		console.warn("supabase not found, ", supabase )
 		return false;
@@ -18155,23 +18241,78 @@ static Base64 = {
 		return servers[Math.round( Math.random() * servers.length )];		
 	}
 
-	static async saveToDrive(accessToken, data){ // From OAuth above
+	// The Drive folder witnessed blocks are kept in. Keeping them in a dedicated, findable-by-name folder
+	// means a later login can list everything in it (loadFromDrive) instead of needing some ever-growing
+	// index of file IDs kept on the note itself - exactly the kind of overload the cloud storage is meant
+	// to avoid.
+	static #DRIVE_WITNESS_FOLDER = "ScriptbillWitnessedBlocks";
 
-		let move = data.map(async (block)=>{
-			let ret = false;
+	static async #driveWitnessFolder(accessToken){
+		if( ! accessToken ) return null;
+		try {
+			const q 	= `name='${this.#DRIVE_WITNESS_FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+			const list 	= await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)`,
+				{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
+			if( list && list.files && list.files.length ) return list.files[0].id;
+
+			const metadata 	= { name: this.#DRIVE_WITNESS_FOLDER, mimeType: 'application/vnd.google-apps.folder' };
+			const created 	= await fetch('https://www.googleapis.com/drive/v3/files', {
+				method: 'POST',
+				headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+				body: JSON.stringify(metadata)
+			}).then(r => r.json()).catch(() => null);
+			return created && created.id ? created.id : null;
+		} catch(e){ console.error(e); return null; }
+	}
+
+	// Is this access token actually good right now, not just present? A cheap call against Drive's own
+	// "who am I" endpoint - used before trusting it for the driveOnly decision or an upload.
+	static async #driveTokenWorks(accessToken){
+		if( ! accessToken ) return false;
+		try {
+			const r = await fetch('https://www.googleapis.com/drive/v3/about?fields=user',
+				{ headers: { 'Authorization': `Bearer ${accessToken}` } });
+			return !!(r && r.ok);
+		} catch(e){ return false; }
+	}
+
+	// The user's own preference, held on the note's accountData (private, never part of a public market
+	// note copy - see #PRIVATE_NOTE_FIELDS), for whether witnessed blocks should be kept on Drive ONLY
+	// (not bundled into the downloaded note file) once a working Drive token is available.
+	static #driveOnlyPref(note){
+		try {
+			if( ! note ) return false;
+			let acct = note.accountData;
+			if( typeof acct == 'string' ) acct = this.isJsonable(acct) ? JSON.parse(acct) : null;
+			if( ! acct || typeof acct != 'object' ) return false;
+			if( acct.driveOnly === true ) return true;
+			let sub = note.noteAddress ? acct[note.noteAddress] : null;
+			if( typeof sub == 'string' ) sub = this.isJsonable(sub) ? JSON.parse(sub) : null;
+			return !!(sub && sub.driveOnly === true);
+		} catch(e){ return false; }
+	}
+
+	// folderId is optional: pass #driveWitnessFolder's result to file witnessed blocks under their
+	// dedicated folder so loadFromDrive can list them back later; leave it unset for the note's own
+	// chain, which stays bundled in the file regardless and only goes to Drive for extra redundancy.
+	static async saveToDrive(accessToken, data, folderId = null){ // From OAuth above
+		if( ! accessToken || ! Array.isArray(data) || ! data.length ) return { ok: false, count: 0 };
+
+		const uploads = data.map(async (block)=>{
 			try {
 				let filename 	= block.blockID;
 				const metadata = {
 					name: filename,
 					mimeType: 'text/plain'
 				};
+				if( folderId ) metadata.parents = [folderId];
 				let content 	= JSON.stringify(block);
-				
+
 				const form = new FormData();
-				form.append('metadata', new Blob([JSON.stringify(metadata)], 
+				form.append('metadata', new Blob([JSON.stringify(metadata)],
 					{type: 'application/json'}));
 				form.append('file', new Blob([content], {type: 'text/plain'}));
-				
+
 				const response = await fetch(
 					'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
 					{
@@ -18182,18 +18323,56 @@ static Base64 = {
 						body: form
 					}
 				);
-				
-				ret = await response.json();
-				return ret;
+
+				if( ! response.ok ) return false;
+				const ret = await response.json();
+				return !!(ret && ret.id);
 			} catch(e){
-				return ret;
+				console.error(e);
+				return false;
 			}
-			
+
 		})
 
-		return !!move.filter((mov)=> !!mov ).length;
-    
-		
+		// Await every upload before reporting success - the previous version filtered the array of
+		// pending Promises (always truthy, whether or not the upload had even finished) instead of their
+		// resolved results, so it returned almost immediately and its result never actually reflected
+		// whether anything uploaded.
+		const results = await Promise.all(uploads);
+		const count = results.filter(Boolean).length;
+		return { ok: count > 0, count };
+	}
+
+	// Lists and downloads every block kept in the witnessed-blocks Drive folder. Used at login to restore
+	// witnessed blocks that weren't bundled into the downloaded note file (driveOnly logout).
+	static async loadFromDrive(accessToken){
+		if( ! accessToken ) return [];
+		try {
+			const folderId = await this.#driveWitnessFolder(accessToken);
+			if( ! folderId ) return [];
+
+			let files = [], pageToken = '';
+			do {
+				const q 	= `'${folderId}' in parents and trashed=false`;
+				let url 	= `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name)&pageSize=1000`;
+				if( pageToken ) url += `&pageToken=${encodeURIComponent(pageToken)}`;
+				const page 	= await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
+				if( ! page ) break;
+				files 		= files.concat(page.files || []);
+				pageToken 	= page.nextPageToken || '';
+			} while( pageToken );
+
+			const blocks = [];
+			for( const f of files ){
+				try {
+					const content = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,
+						{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.text());
+					const block = this.isJsonable(content) ? JSON.parse(content) : null;
+					if( block && block.blockID ) blocks.push(block);
+				} catch(e){ console.error(e); }
+			}
+			return blocks;
+		} catch(e){ console.error(e); return []; }
 	}
 	
 	// Downloads the note encrypted with the password. confirmPassword (used by logout) always asks for the
@@ -18246,15 +18425,35 @@ static Base64 = {
 				
 				if( ! this.splitPersistently ){
 					let blocks 			= await this.getNoteTransactions();
-					let verifyBlocks 	= await this.getVerifiedTransactions();
-					if(this.#note.accessToken){
-						this.saveToDrive(this.#note.accessToken, blocks)
-						this.saveToDrive(this.#note.accessToken, verifyBlocks)
+					// verifyBlocks are not this note's own chain - they're blocks it WITNESSED, held in the
+					// active #witnessDir()/"witnessedblocks" store. (getVerifiedTransactions() reads a
+					// different, older "verifyblocks" directory that nothing in this file ever writes to,
+					// so it always returned an empty list - that mechanism is dead.)
+					let verifyBlocks 	= await this.#witnessAll(100000);
+
+					const accessToken 	= this.#note.accessToken;
+					const driveWorks 	= accessToken ? await this.#driveTokenWorks(accessToken) : false;
+					const driveOnly 	= driveWorks && this.#driveOnlyPref(this.#note);
+
+					let witnessPushed 	= false;
+					if( driveWorks ){
+						// The note's own chain is small and only matters locally - downloading a file costs
+						// the user nothing - but the witnessed set can grow large, so that's what the
+						// driveOnly preference is about. Own blocks still get a Drive copy too, for the
+						// same anti-deletion reason witnessed blocks do, but they're never Drive-only: losing
+						// them would make init() call the note invalid wherever it next logs in.
+						const folderId = await this.#driveWitnessFolder(accessToken);
+						witnessPushed = (await this.saveToDrive(accessToken, verifyBlocks, folderId)).ok;
+						this.saveToDrive(accessToken, blocks);
 					}
+
 					this.#note.blocks 	= blocks;
-					this.#note.verifyBlocks = verifyBlocks;
-					this.removeVerifiedBlocks();
-				}			
+					// Blocks must be reachable wherever this note next logs in. If Drive took them and it
+					// actually worked, they don't need to also ride inside the file; otherwise bundle them
+					// as usual so init() can find them locally, in any environment.
+					this.#note.verifyBlocks 		= ( driveOnly && witnessPushed ) ? [] : verifyBlocks;
+					this.#note.verifyBlocksOnDrive 	= !!( driveOnly && witnessPushed );
+				}
 			}
 			
 			
@@ -18365,7 +18564,10 @@ static Base64 = {
 		
 		try {
 			var a = document.createElement('a');
-			var blob = new Blob( [data, { 'type': dataType }] );
+			// {type: dataType} is Blob's SECOND argument (the options bag), not a third array element —
+			// putting it inside the array made Blob stringify it, appending a literal "[object Object]"
+			// to every downloaded file (the note file included), which later broke login on upload.
+			var blob = new Blob( [data], { type: dataType } );
 			a.href = window.URL.createObjectURL( blob );
 			a.download = filename;
 			a.click();
@@ -18536,6 +18738,23 @@ static Base64 = {
 			if( main ){
 				this.saveBlock( response, main );
 			}
+
+			//storing directly to the note's own server, when it's something other than the default (a
+			//self-hosted server the note's owner configured). Same "url - key" convention #clientsForBlock
+			//already uses for response.noteServer, since that's where a note's noteServer ends up baked in.
+			//createClient(isNote, url, key) with isNote=false only actually builds a client for that url/key
+			//the FIRST time ever (this.supabase caches and short-circuits every later isNote=false call) -
+			//isNote=true is the escape hatch that's meant for exactly this: a distinct, non-default client.
+			{
+				let ownServer = ( response && response.noteServer ) || ( note && note.noteServer );
+				if( typeof ownServer === 'string' && ownServer.includes(' - ') ){
+					let [ ownURL, ownKey ] = ownServer.split(' - ').map((s) => (s || '').trim());
+					if( ownURL && ownKey ){
+						const ownClient = this.createClient( true, ownURL, ownKey );
+						if( ownClient ) this.saveBlock( response, ownClient );
+					}
+				}
+			}
 			if( response.exchangeNote && response.exchangeNote.exchangeID && response.exBlockID ){
 				var string 		= response.exchangeNote.exchangeID;
 				trivKey 			= await this.hashed( string );
@@ -18609,10 +18828,12 @@ static Base64 = {
 						this.l[ noteID + "ExchangeNoteTime"] = response.transTime;
 					}
 				}
-				//storing directly to the product note server.
-
+				//storing directly to the product note server. isNote=true so this always builds a client for
+				//this specific server (main = this.createClient() above already guarantees the real default
+				//is set, so isNote=true here can't accidentally become it); isNote=false would otherwise just
+				//keep returning that same cached default once anything has created it in this session.
 				if( response.productNote && response.productNote.noteServer && response.productNote.noteKey ){
-					const client = this.createClient(false, response.productNote.noteServer, response.productNote.noteKey );
+					const client = this.createClient(true, response.productNote.noteServer, response.productNote.noteKey );
 
 					if(client){
 						this.saveBlock(response, client)
@@ -18663,8 +18884,9 @@ static Base64 = {
 					}
 				}
 
-				//storing directly to the exchange note server.
-				const client = this.createClient(false, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
+				//storing directly to the exchange note server. isNote=true for the same reason as the product
+				//note block above - isNote=false would just keep returning the cached default client here.
+				const client = this.createClient(true, response.exchangeNote.noteServer, response.exchangeNote.noteKey );
 
 				if(client){
 					this.saveBlock(response, client)
@@ -22315,7 +22537,33 @@ static Base64 = {
 			return false;
 		}
 	}
-	
+
+	// Convenience wrapper for the "keep witnessed blocks on Drive only" preference, read back by
+	// #driveOnlyPref off note.accountData at logout. Goes through setAccountData, same as any other
+	// accountData change, so it's broadcast and hash-secured by a proper UPDATE transaction rather than
+	// just sitting unsigned in local storage.
+	static async setDriveOnly( on = true ){
+		try {
+			if( ! this.#note && this.s.currentNote )
+				this.#note = await this.#getCurrentNote();
+
+			if( ! this.#note )
+				return false;
+
+			let accountData 	= await this.getAccountData();
+			let own 			= accountData[ this.#note.noteAddress ];
+			own 				= ( typeof own == 'string' && this.isJsonable( own ) ) ? JSON.parse( own ) : ( own || {} );
+			own.driveOnly 		= !!on;
+			accountData[ this.#note.noteAddress ] = own;
+
+			return await this.setAccountData( accountData );
+		} catch(e){
+			this.errorMessage(e.toString());
+			console.error(e);
+			return false;
+		}
+	}
+
 	//Scriptbill is the legal function for generating transaction blocks in the network.
 	//to test if a block is not generated using the function the Scriptbill verify block function filter that out.
 	//Scriptbill funnction will do the following: first updates all document based on the current transactional data.
@@ -30223,6 +30471,48 @@ static Base64 = {
 		return done(true);
 	}
 
+	// A note may witness a block it isn't otherwise qualified for (#witnessQualified) when it's naturally
+	// involved in it: the direct transaction counterparty, a referee of the block, or the market note the
+	// block settles against (an exchangeNote/productNote controller, naturally confirming that note's state
+	// on every block that moves against it). Direct involvement already proves legitimacy, so these bypass
+	// the generic stake/age/peer gate. vb is the witnessing note's own witness-entry block (the same object
+	// #witnessQualified is checked against), not necessarily the currently logged-in note.
+	static async #naturalWitness(block, vb) {
+		try {
+			if (!block || !vb) return false;
+
+			// direct counterparty: somewhere on vb's chain is a block that reference-links to this one
+			// (referenceID is set to the counterparty's blockID whenever a note responds to another
+			// note's block - e.g. a RECIEVE pointing back at the SEND it answers).
+			if (vb.chainTag) {
+				const linked = await this.#blockRows({ referenceID: block.blockID, "raw->>chainTag": vb.chainTag }, "raw").catch(() => null);
+				if (linked && linked.length) return true;
+			}
+			if (block.referenceID && block.referenceID === vb.blockID) return true;
+
+			// referee: vb's wallet is named as this block's referral beneficiary (same check as
+			// openReferral, done here against vb instead of the logged-in note so it works for any
+			// witnessing note, not just the one currently signed in).
+			if (vb.walletID && block.refereeKey && block.refereeRef
+				&& block.refereeTag === await this.#refereeTagFor(vb.walletID)) {
+				try {
+					const raw = await this.decrypt(block.refereeKey, vb.walletID);
+					const k = this.isJsonable(raw) ? JSON.parse(raw) : null;
+					if (k && k.refereeKey && k.blockRef === block.blockRef
+						&& (await this.#publicKeyOf(k.refereeKey)) === block.refereeRef) return true;
+				} catch (_) {}
+			}
+
+			// exchangeNote / productNote controller: vb IS the market note this block settles against.
+			if (block.exchangeNote && block.exchangeNote.noteType && vb.noteType === block.exchangeNote.noteType) return true;
+			if (block.productNote && (
+				(block.productNote.noteType && vb.noteType === block.productNote.noteType) ||
+				(block.productNote.exchangeID && vb.noteAddress === block.productNote.exchangeID)
+			)) return true;
+		} catch (e) { console.error(e); }
+		return false;
+	}
+
 	static async #validWitness(block, w, seenTags) {
 		if (!w || typeof w !== "object" || !w.verifyID || !w.Sign) return false;
 		if (w.blockID !== block.blockID || w.blockHash !== block.blockHash) return false;
@@ -30234,7 +30524,7 @@ static Base64 = {
 		if (!vb.chainTag || vb.chainTag === block.chainTag || seenTags.has(vb.chainTag)) return false;   // one entry per note, none on your own blocks
 		const ok = await this.Verify(w.Sign, vb.blockKey, this.#witnessText(block.blockID, block.blockHash, w.verifyID, w.verifyTime));
 		if (!ok) return false;
-		if (!(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
+		if (!(await this.#naturalWitness(block, vb)) && !(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
 		seenTags.add(vb.chainTag);
 		return true;
 	}
@@ -30346,8 +30636,12 @@ static Base64 = {
 			let signed = !!held;
 			if (!held && block.witnesses.length < this.#WITNESS_MAX) {
 				const verifyTime = String(this.currentTime());
-				const q = await this.#witnessQualified(mine, verifyTime);
-				if (!q.ok) return;   // this note doesn't qualify to witness yet
+				// Natural witnesses (counterparty, referee, exchangeNote/productNote controller) qualify
+				// outright; everyone else still needs to clear the generic stake/age/peer bar.
+				if (!(await this.#naturalWitness(block, mine))) {
+					const q = await this.#witnessQualified(mine, verifyTime);
+					if (!q.ok) return;   // this note doesn't qualify to witness yet
+				}
 				const entry = { verifyID: mine.blockID, verifyTime, blockID: block.blockID, blockHash: block.blockHash };
 				entry.Sign = await this.Sign(this.#note.blockKey,
 					this.#witnessText(entry.blockID, entry.blockHash, entry.verifyID, entry.verifyTime));
@@ -38120,56 +38414,152 @@ static Base64 = {
 		}
 	}
 
-	static async startWebSocketServer(databaseUrl, jwt_secret = ""){
-		const {WebSocketServer} = require("ws");
-		const express 			= require("express");
-		const {createServer}	= require("http");
-		const { Pool, Client }			= require('pg');
-		const jwt 				= require('jsonwebtoken');
-		const bcrypt 			= require('bcrypt');
-		const { EventEmitter } = require('events');
+	// opts: { port = 8443, host = "0.0.0.0", setupSchema = false }. setupSchema runs this.schema against
+	// a brand new database automatically; leave it off against a database you already set up yourself
+	// (or a live one - this.schema drops and recreates every table).
+	static async startWebSocketServer(databaseUrl, jwt_secret = "", opts = {}){
+		const { port = 8443, host = "0.0.0.0", setupSchema = false } = opts || {};
 
+		// ── 1. dependencies - fail fast with something actionable instead of a bare require() crash ──
+		let WebSocketServer, express, createServer, Pool, Client, jwt, bcrypt, EventEmitter;
+		try {
+			({ WebSocketServer } = require("ws"));
+			express 			= require("express");
+			({ createServer } 	= require("http"));
+			({ Pool, Client } 	= require("pg"));
+			jwt 				= require("jsonwebtoken");
+			bcrypt 				= require("bcrypt");
+			({ EventEmitter } 	= require("events"));
+		} catch (e) {
+			console.error("startWebSocketServer: a required package is missing (" + e.message + ").");
+			console.error("Run: npm install ws express pg jsonwebtoken bcrypt");
+			return false;
+		}
+		if (!databaseUrl) {
+			console.error("startWebSocketServer: no databaseUrl given - pass your Postgres connection string.");
+			return false;
+		}
+		if (!jwt_secret) console.warn("startWebSocketServer: no jwt_secret given - every request will be treated as 'anon'.");
+
+		// ── 2. is Postgres actually there, and does it already have the schema this server needs? ──
+		{
+			const probe = new Client({ connectionString: databaseUrl });
+			try {
+				await probe.connect();
+				await probe.query("SELECT 1");
+			} catch (e) {
+				console.error("startWebSocketServer: couldn't reach Postgres at that databaseUrl - " + e.message);
+				try { await probe.end(); } catch (_) {}
+				return false;
+			}
+			let hasSchema = false;
+			try {
+				const { rows } = await probe.query(`SELECT to_regclass('public.blocks') AS t`);
+				hasSchema = !!(rows[0] && rows[0].t);
+			} catch (_) {}
+			if (!hasSchema) {
+				if (setupSchema) {
+					try {
+						console.log("startWebSocketServer: 'blocks' table not found - setting up Scriptbill.schema on this database ...");
+						await probe.query(this.schema);
+						console.log("Schema created.");
+					} catch (e) {
+						console.error("startWebSocketServer: couldn't create the schema automatically - " + e.message);
+						try { await probe.end(); } catch (_) {}
+						return false;
+					}
+				} else {
+					console.error("startWebSocketServer: the 'blocks' table isn't there. Run Scriptbill.schema against this "
+						+ "database yourself first (psql or any SQL console), or call startWebSocketServer(databaseUrl, jwt_secret, "
+						+ "{ setupSchema: true }) to have it done automatically on a fresh database.");
+					try { await probe.end(); } catch (_) {}
+					return false;
+				}
+			}
+			try { await probe.end(); } catch (_) {}
+		}
+
+		// ── 3. where is this machine reachable? Best effort: this can't prove inbound reachability (that
+		// needs an external probe this function doesn't make), only report addresses worth checking. ──
+		try {
+			const os = require("os");
+			const locals = [];
+			for (const addrs of Object.values(os.networkInterfaces())) {
+				for (const a of addrs || []) if (!a.internal && a.family === "IPv4") locals.push(a.address);
+			}
+			if (locals.length) console.log("Local interface address(es): " + locals.join(", "));
+			let publicIP = null;
+			try {
+				const res = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(4000) });
+				if (res.ok) publicIP = (await res.json()).ip;
+			} catch (_) {}
+			if (publicIP) {
+				console.log(`Public IP looks like ${publicIP}. For other notes to reach this server, point their `
+					+ `noteServer at something like http://${publicIP}:${port} (or a domain pointed at it) and make `
+					+ `sure this port is forwarded/open on your router and firewall - this check only reports your `
+					+ `current outbound address, it can't confirm inbound reachability by itself.`);
+			} else {
+				console.warn("Couldn't determine a public IP automatically (no internet access, or the lookup failed). "
+					+ "If this server needs to be reachable by others, confirm its public address and port forwarding yourself.");
+			}
+		} catch (e) { console.warn("Address check skipped: " + e.message); }
+
+		// ── 4. wiring ──
 		const changeEmitter = new EventEmitter();
 
 		async function startListener() {
 			const listener = new Client({ connectionString: databaseUrl });
-			await listener.connect();
-			await listener.query('LISTEN table_changes');
-			listener.on('notification', (msg) => {
-				const payload = JSON.parse(msg.payload);
-				changeEmitter.emit('change', payload);
+			try {
+				await listener.connect();
+				await listener.query("LISTEN table_changes");
+			} catch (e) {
+				console.error("startWebSocketServer: realtime LISTEN failed - " + e.message);
+				setTimeout(startListener, 2000);
+				return;
+			}
+			listener.on("notification", (msg) => {
+				try { changeEmitter.emit("change", JSON.parse(msg.payload)); } catch (e) { console.error(e); }
 			});
-			listener.on('error', () => setTimeout(startListener, 1000)); // reconnect
+			listener.on("error", () => setTimeout(startListener, 1000)); // reconnect
 		}
 		startListener();
 
 		const pool 				= new Pool({ connectionString: databaseUrl });
-		const wss = new WebSocketServer({port: 443});
 		const app = express();
 		app.use(express.json());
-		console.log("Scriptbill Server running at port 444");
 
-		// relay Postgres changes to matching subscribers
-		changeEmitter.on('change', (change) => {
-		for (const [topic, subs] of this.#channels ) {
-			for (const { ws, filters } of subs) {
-			const match = filters.some(f =>
-				f.table === change.table &&
-				(f.event === '*' || f.event === change.type)
-			);
-			if (!match) continue;
-			ws.send(JSON.stringify([null, null, topic, 'postgres_changes', {
-				data: {
-				table: change.table,
-				type: change.type,
-				record: change.record,
-				old_record: change.old_record,
-				commit_timestamp: change.commit_timestamp,
-				},
-				ids: [],
-			}]));
-			}
-		}
+		// Relay Postgres changes to matching subscribers. The trigger's NOTIFY payload only carries the
+		// table/type/row id (NOTIFY is capped at 8000 bytes, and a block row can be much bigger than
+		// that), so the full row is re-fetched here before it goes out to any websocket.
+		changeEmitter.on('change', async (change) => {
+			try {
+				let record = null, old_record = null;
+				if (change.type !== 'DELETE' && change.id != null) {
+					const { rows } = await pool.query(`SELECT * FROM "${change.table}" WHERE id = $1`, [change.id]);
+					record = rows[0] || null;
+				} else if (change.id != null) {
+					old_record = { id: change.id };
+				}
+				for (const [topic, subs] of this.#channels) {
+					for (const sub of subs) {
+						if (!sub || !sub.ws || sub.ws.readyState !== sub.ws.OPEN) continue;
+						const match = (sub.filters || []).some(f => f && f.table === change.table && (f.event === '*' || f.event === change.type));
+						if (!match) continue;
+						sub.ws.send(JSON.stringify({
+							topic, event: 'postgres_changes', ref: null,
+							payload: {
+								data: {
+									table: change.table,
+									type: change.type,
+									record, old_record,
+									commit_timestamp: change.commit_timestamp,
+								},
+								ids: sub.ids || [],
+							},
+						}));
+					}
+				}
+			} catch (e) { console.error("realtime relay:", e); }
 		});
 
 		function authMiddleware(req, res, next) {
@@ -38256,6 +38646,10 @@ static Base64 = {
 
 			return [...baseCols, ...embedCols].join(',');
 		}
+
+		// fkMap stays {} forever (and every nested select=...,related(...) request fails with "No
+		// relationship found") unless this actually runs - it was defined above but never called.
+		await loadForeignKeys().catch((e) => console.error("startWebSocketServer: couldn't load foreign keys - " + e.message));
 
 		app.use(authMiddleware);
 
@@ -38355,23 +38749,41 @@ static Base64 = {
 			res.json({ access_token, token_type: 'bearer', user: { id: user.id, email: user.email } });
 		});
 
+		// One HTTP server for everything (REST, auth, and the realtime websocket upgrade), the way the
+		// supabase-js client expects: it derives /rest/v1, /auth/v1 and /realtime/v1/websocket from a
+		// single base URL, so they all need to live on the same host and port.
+		const server = createServer(app);
+		const wss = new WebSocketServer({ server, path: "/realtime/v1/websocket" });
+
+		await new Promise((resolve) => server.listen(port, host, resolve));
+		console.log(`Scriptbill server listening on ${host}:${port} (REST at /rest/v1, auth at /auth/v1, `
+			+ `realtime at /realtime/v1/websocket - point noteServer at this one address for all three).`);
+
 		wss.on("connection", (ws)=>{
 			console.log("Client just Connected");
 
 			//listen to message eevent on the client
 			ws.on("message", (messageString)=>{
-				const message = JSON.parse(messageString);
+				let message;
+				try { message = JSON.parse(messageString); } catch (e) { return; }
 				const {topic, event, payload, ref } = message;
 
 				console.log(`We just got an event ${event} on a topic ${topic}`);
 
 				switch(event){
-					case "phx_join":
+					case "phx_join": {
 						if(! this.#channels.has(topic)){
 							this.#channels.set(topic, new Set());
 						}
 
-						this.#channels.get(topic).add(ws);
+						// postgres_changes filters come in the join payload's config (supabase-js v2 shape);
+						// a plain broadcast/presence channel has none of this, which is fine - filters just
+						// stays empty and this subscriber simply never matches a postgres_changes event.
+						const configured = (payload && payload.config && payload.config.postgres_changes) || [];
+						const filters = configured.map((f, i) => ({ id: i, event: f.event || "*", table: f.table, schema: f.schema || "public" }));
+						const ids = filters.map((f) => f.id);
+
+						this.#channels.get(topic).add({ ws, filters, ids });
 
 						//associate the topic with the socket for easy clean up
 						if( ! ws.subscribedTopics) {
@@ -38380,14 +38792,16 @@ static Base64 = {
 
 						ws.subscribedTopics.add(topic);
 
-						//acknowledge successful join
+						//acknowledge successful join - echo back the postgres_changes list with the ids this
+						//server will tag matching change events with, same shape the real client expects.
 						ws.send(JSON.stringify({
 							topic,
 							event: "phx_reply",
-							payload: {status: "ok", response: {}},
+							payload: {status: "ok", response: { postgres_changes: filters }},
 							ref
 						}))
 						break;
+					}
 					
 					case "heartbeat" :
 						if( topic == "phoenix"){
@@ -38400,13 +38814,13 @@ static Base64 = {
 						}
 						break;
 
-					case "broadcast":
-						const subscribers = channels.get(topic);
+					case "broadcast": {
+						const subscribers = this.#channels.get(topic);
 
 						if(subscribers){
-							subscribers.forEach((client)=>{
-								if(client !== ws && client.readyState == client.OPEN){
-									client.send(JSON.stringify({
+							subscribers.forEach((sub)=>{
+								if(sub.ws !== ws && sub.ws.readyState == sub.ws.OPEN){
+									sub.ws.send(JSON.stringify({
 										topic,
 										event,
 										payload,
@@ -38416,6 +38830,7 @@ static Base64 = {
 							})
 						}
 						break;
+					}
 					
 					case "phx_leave":
 						this.#cleanupClientFromTopic(ws, topic)
@@ -38453,7 +38868,7 @@ static Base64 = {
 		const subscribers = this.#channels.get(topic);
 
 		if( subscribers ){
-			subscribers.delete(ws);
+			for (const sub of subscribers) if (sub.ws === socket) subscribers.delete(sub);
 
 			if(subscribers.size === 0 ){
 				this.#channels.delete(topic);
