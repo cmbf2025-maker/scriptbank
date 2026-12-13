@@ -6579,7 +6579,7 @@ WITH CHECK (
 							blocks 			= blocks.filter( async (block)=>{
 								return await this.hashed( block.blockID ) != nextBlockID;
 							});
-							for( let r = 0; r < blocks.length && r <= 12; r++ ){
+							for( let r = 0; r < blocks.length; r++ ){
 								this.response 		= JSON.parse( JSON.stringify( blocks[r] ));
 								
 								if( this.response && this.response.blockID ){
@@ -6590,21 +6590,16 @@ WITH CHECK (
 							this.#setNoteBlocks 	= false;
 							delete this.#note.blocks;
 						}
-						if( this.#note.blocks && this.#note.blocks.length && typeof this.#note.blocks == 'object' ){
-							let blocks 		= JSON.parse( JSON.stringify( this.#note.blocks ));//3W9oE6Kcdy4RHvYV+KHq9g==
-							blocks 			= blocks.filter( async (block)=>{
-								return await this.hashed( block.blockID ) != nextBlockID;
-							});
-							for( let r = 0; r < blocks.length && r <= 12; r++ ){
+						if( this.#note.verifyBlocks && this.#note.verifyBlocks.length && typeof this.#note.verifyBlocks == 'object' ){
+							let blocks 		= JSON.parse( JSON.stringify( this.#note.verifyBlocks ));//3W9oE6Kcdy4RHvYV+KHq9g==
+							for( let r = 0; r < blocks.length; r++ ){
 								this.response 		= JSON.parse( JSON.stringify( blocks[r] ));
 								
 								if( this.response && this.response.blockID ){
-									this.#setNoteBlocks 	= true;
 									await this.storeBlock( this.response, this.#note );
 								}
 							}
-							this.#setNoteBlocks 	= false;
-							delete this.#note.blocks;
+							delete this.#note.verifyBlocks;
 						}
 						let checkNoteVersion	= async ()=>{
 							//console.log( this.#note.blockID );
@@ -6612,9 +6607,11 @@ WITH CHECK (
 								//checking if the note is an outdated note.
 								let transBlock 		= await this.getTransBlock(1, {blockID: this.#note.blockID});
 								
-								if( transBlock && transBlock[0] && transBlock[0].nextBlockID ){
+								if( transBlock && transBlock[0] && transBlock[0].blockID ){
+
+									let blockID     = await this.#calculateNextBlockID(this.#note, transBlock[0].blockID);
 									
-									transBlock 		= await this.getTransBlock(1, {blockID: transBlock[0].nextBlockID});
+									transBlock 		= await this.getTransBlock(1, {blockID});
 									
 									if( transBlock && transBlock[0] && transBlock[0].nextBlockID ){
 
