@@ -6640,6 +6640,12 @@ WITH CHECK (
 								} else if( ! transBlock || ! transBlock[0] || ! transBlock[0].blockID ){
 									this.errorMessage("You Are logging in an invalid version of the note because we could get it's transaction block, please login again with a valid version");
 									return false;
+								} else {
+									// found the current block and it isn't superseded: the note is up to date.
+									// (previously there was no return here, so this - the ordinary, successful -
+									// case fell through to an implicit "undefined", which init() treated as a
+									// failed login with no error message shown at all.)
+									return true;
 								}
 							} else {
 								this.errorMessage("Logging in an invalid note, note initialization ceasing...");
@@ -6648,9 +6654,33 @@ WITH CHECK (
 						}
 						
 						let version = await checkNoteVersion();
-						
+
 						if( ! version ) return false;
-						
+
+						// Restore blocks this note witnessed (not its own chain - that's handled above via
+						// this.#note.block/blocks) so they're available locally again wherever it logs in.
+						// Bundled blocks are used first; if logout pushed them to Drive instead (driveOnly,
+						// to avoid bundling a possibly-large set), pull them back from Drive here. Either
+						// way this is best-effort: losing witnessed blocks doesn't make the note itself
+						// invalid, unlike its own chain blocks above.
+						try {
+							let verifyBlocks = this.#note.verifyBlocks;
+							if( typeof verifyBlocks == 'string' && this.isJsonable( verifyBlocks ) )
+								verifyBlocks = JSON.parse( verifyBlocks );
+
+							if( ( ! Array.isArray( verifyBlocks ) || ! verifyBlocks.length )
+								&& this.#note.verifyBlocksOnDrive && this.#note.accessToken ){
+								verifyBlocks = await this.loadFromDrive( this.#note.accessToken ).catch( () => [] );
+							}
+
+							if( Array.isArray( verifyBlocks ) && verifyBlocks.length ){
+								for( const b of verifyBlocks ){
+									if( b && b.blockID ) await this.#witnessPut( b );
+								}
+							}
+						} catch( e ){ console.error( e ); }
+						delete this.#note.verifyBlocks;
+						delete this.#note.verifyBlocksOnDrive;
 
 						/* if( this.response && this.response.transType == "SPLIT" ){
 							details 			= 	JSON.parse( JSON.stringify( this.response ) );
@@ -18158,23 +18188,78 @@ static Base64 = {
 		return servers[Math.round( Math.random() * servers.length )];		
 	}
 
-	static async saveToDrive(accessToken, data){ // From OAuth above
+	// The Drive folder witnessed blocks are kept in. Keeping them in a dedicated, findable-by-name folder
+	// means a later login can list everything in it (loadFromDrive) instead of needing some ever-growing
+	// index of file IDs kept on the note itself - exactly the kind of overload the cloud storage is meant
+	// to avoid.
+	static #DRIVE_WITNESS_FOLDER = "ScriptbillWitnessedBlocks";
 
-		let move = data.map(async (block)=>{
-			let ret = false;
+	static async #driveWitnessFolder(accessToken){
+		if( ! accessToken ) return null;
+		try {
+			const q 	= `name='${this.#DRIVE_WITNESS_FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+			const list 	= await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)`,
+				{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
+			if( list && list.files && list.files.length ) return list.files[0].id;
+
+			const metadata 	= { name: this.#DRIVE_WITNESS_FOLDER, mimeType: 'application/vnd.google-apps.folder' };
+			const created 	= await fetch('https://www.googleapis.com/drive/v3/files', {
+				method: 'POST',
+				headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+				body: JSON.stringify(metadata)
+			}).then(r => r.json()).catch(() => null);
+			return created && created.id ? created.id : null;
+		} catch(e){ console.error(e); return null; }
+	}
+
+	// Is this access token actually good right now, not just present? A cheap call against Drive's own
+	// "who am I" endpoint - used before trusting it for the driveOnly decision or an upload.
+	static async #driveTokenWorks(accessToken){
+		if( ! accessToken ) return false;
+		try {
+			const r = await fetch('https://www.googleapis.com/drive/v3/about?fields=user',
+				{ headers: { 'Authorization': `Bearer ${accessToken}` } });
+			return !!(r && r.ok);
+		} catch(e){ return false; }
+	}
+
+	// The user's own preference, held on the note's accountData (private, never part of a public market
+	// note copy - see #PRIVATE_NOTE_FIELDS), for whether witnessed blocks should be kept on Drive ONLY
+	// (not bundled into the downloaded note file) once a working Drive token is available.
+	static #driveOnlyPref(note){
+		try {
+			if( ! note ) return false;
+			let acct = note.accountData;
+			if( typeof acct == 'string' ) acct = this.isJsonable(acct) ? JSON.parse(acct) : null;
+			if( ! acct || typeof acct != 'object' ) return false;
+			if( acct.driveOnly === true ) return true;
+			let sub = note.noteAddress ? acct[note.noteAddress] : null;
+			if( typeof sub == 'string' ) sub = this.isJsonable(sub) ? JSON.parse(sub) : null;
+			return !!(sub && sub.driveOnly === true);
+		} catch(e){ return false; }
+	}
+
+	// folderId is optional: pass #driveWitnessFolder's result to file witnessed blocks under their
+	// dedicated folder so loadFromDrive can list them back later; leave it unset for the note's own
+	// chain, which stays bundled in the file regardless and only goes to Drive for extra redundancy.
+	static async saveToDrive(accessToken, data, folderId = null){ // From OAuth above
+		if( ! accessToken || ! Array.isArray(data) || ! data.length ) return { ok: false, count: 0 };
+
+		const uploads = data.map(async (block)=>{
 			try {
 				let filename 	= block.blockID;
 				const metadata = {
 					name: filename,
 					mimeType: 'text/plain'
 				};
+				if( folderId ) metadata.parents = [folderId];
 				let content 	= JSON.stringify(block);
-				
+
 				const form = new FormData();
-				form.append('metadata', new Blob([JSON.stringify(metadata)], 
+				form.append('metadata', new Blob([JSON.stringify(metadata)],
 					{type: 'application/json'}));
 				form.append('file', new Blob([content], {type: 'text/plain'}));
-				
+
 				const response = await fetch(
 					'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
 					{
@@ -18185,18 +18270,56 @@ static Base64 = {
 						body: form
 					}
 				);
-				
-				ret = await response.json();
-				return ret;
+
+				if( ! response.ok ) return false;
+				const ret = await response.json();
+				return !!(ret && ret.id);
 			} catch(e){
-				return ret;
+				console.error(e);
+				return false;
 			}
-			
+
 		})
 
-		return !!move.filter((mov)=> !!mov ).length;
-    
-		
+		// Await every upload before reporting success - the previous version filtered the array of
+		// pending Promises (always truthy, whether or not the upload had even finished) instead of their
+		// resolved results, so it returned almost immediately and its result never actually reflected
+		// whether anything uploaded.
+		const results = await Promise.all(uploads);
+		const count = results.filter(Boolean).length;
+		return { ok: count > 0, count };
+	}
+
+	// Lists and downloads every block kept in the witnessed-blocks Drive folder. Used at login to restore
+	// witnessed blocks that weren't bundled into the downloaded note file (driveOnly logout).
+	static async loadFromDrive(accessToken){
+		if( ! accessToken ) return [];
+		try {
+			const folderId = await this.#driveWitnessFolder(accessToken);
+			if( ! folderId ) return [];
+
+			let files = [], pageToken = '';
+			do {
+				const q 	= `'${folderId}' in parents and trashed=false`;
+				let url 	= `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name)&pageSize=1000`;
+				if( pageToken ) url += `&pageToken=${encodeURIComponent(pageToken)}`;
+				const page 	= await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.json()).catch(() => null);
+				if( ! page ) break;
+				files 		= files.concat(page.files || []);
+				pageToken 	= page.nextPageToken || '';
+			} while( pageToken );
+
+			const blocks = [];
+			for( const f of files ){
+				try {
+					const content = await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,
+						{ headers: { 'Authorization': `Bearer ${accessToken}` } }).then(r => r.text());
+					const block = this.isJsonable(content) ? JSON.parse(content) : null;
+					if( block && block.blockID ) blocks.push(block);
+				} catch(e){ console.error(e); }
+			}
+			return blocks;
+		} catch(e){ console.error(e); return []; }
 	}
 	
 	// Downloads the note encrypted with the password. confirmPassword (used by logout) always asks for the
@@ -18249,15 +18372,35 @@ static Base64 = {
 				
 				if( ! this.splitPersistently ){
 					let blocks 			= await this.getNoteTransactions();
-					let verifyBlocks 	= await this.getVerifiedTransactions();
-					if(this.#note.accessToken){
-						this.saveToDrive(this.#note.accessToken, blocks)
-						this.saveToDrive(this.#note.accessToken, verifyBlocks)
+					// verifyBlocks are not this note's own chain - they're blocks it WITNESSED, held in the
+					// active #witnessDir()/"witnessedblocks" store. (getVerifiedTransactions() reads a
+					// different, older "verifyblocks" directory that nothing in this file ever writes to,
+					// so it always returned an empty list - that mechanism is dead.)
+					let verifyBlocks 	= await this.#witnessAll(100000);
+
+					const accessToken 	= this.#note.accessToken;
+					const driveWorks 	= accessToken ? await this.#driveTokenWorks(accessToken) : false;
+					const driveOnly 	= driveWorks && this.#driveOnlyPref(this.#note);
+
+					let witnessPushed 	= false;
+					if( driveWorks ){
+						// The note's own chain is small and only matters locally - downloading a file costs
+						// the user nothing - but the witnessed set can grow large, so that's what the
+						// driveOnly preference is about. Own blocks still get a Drive copy too, for the
+						// same anti-deletion reason witnessed blocks do, but they're never Drive-only: losing
+						// them would make init() call the note invalid wherever it next logs in.
+						const folderId = await this.#driveWitnessFolder(accessToken);
+						witnessPushed = (await this.saveToDrive(accessToken, verifyBlocks, folderId)).ok;
+						this.saveToDrive(accessToken, blocks);
 					}
+
 					this.#note.blocks 	= blocks;
-					this.#note.verifyBlocks = verifyBlocks;
-					this.removeVerifiedBlocks();
-				}			
+					// Blocks must be reachable wherever this note next logs in. If Drive took them and it
+					// actually worked, they don't need to also ride inside the file; otherwise bundle them
+					// as usual so init() can find them locally, in any environment.
+					this.#note.verifyBlocks 		= ( driveOnly && witnessPushed ) ? [] : verifyBlocks;
+					this.#note.verifyBlocksOnDrive 	= !!( driveOnly && witnessPushed );
+				}
 			}
 			
 			
@@ -18368,7 +18511,10 @@ static Base64 = {
 		
 		try {
 			var a = document.createElement('a');
-			var blob = new Blob( [data, { 'type': dataType }] );
+			// {type: dataType} is Blob's SECOND argument (the options bag), not a third array element —
+			// putting it inside the array made Blob stringify it, appending a literal "[object Object]"
+			// to every downloaded file (the note file included), which later broke login on upload.
+			var blob = new Blob( [data], { type: dataType } );
 			a.href = window.URL.createObjectURL( blob );
 			a.download = filename;
 			a.click();
@@ -30226,6 +30372,48 @@ static Base64 = {
 		return done(true);
 	}
 
+	// A note may witness a block it isn't otherwise qualified for (#witnessQualified) when it's naturally
+	// involved in it: the direct transaction counterparty, a referee of the block, or the market note the
+	// block settles against (an exchangeNote/productNote controller, naturally confirming that note's state
+	// on every block that moves against it). Direct involvement already proves legitimacy, so these bypass
+	// the generic stake/age/peer gate. vb is the witnessing note's own witness-entry block (the same object
+	// #witnessQualified is checked against), not necessarily the currently logged-in note.
+	static async #naturalWitness(block, vb) {
+		try {
+			if (!block || !vb) return false;
+
+			// direct counterparty: somewhere on vb's chain is a block that reference-links to this one
+			// (referenceID is set to the counterparty's blockID whenever a note responds to another
+			// note's block - e.g. a RECIEVE pointing back at the SEND it answers).
+			if (vb.chainTag) {
+				const linked = await this.#blockRows({ referenceID: block.blockID, "raw->>chainTag": vb.chainTag }, "raw").catch(() => null);
+				if (linked && linked.length) return true;
+			}
+			if (block.referenceID && block.referenceID === vb.blockID) return true;
+
+			// referee: vb's wallet is named as this block's referral beneficiary (same check as
+			// openReferral, done here against vb instead of the logged-in note so it works for any
+			// witnessing note, not just the one currently signed in).
+			if (vb.walletID && block.refereeKey && block.refereeRef
+				&& block.refereeTag === await this.#refereeTagFor(vb.walletID)) {
+				try {
+					const raw = await this.decrypt(block.refereeKey, vb.walletID);
+					const k = this.isJsonable(raw) ? JSON.parse(raw) : null;
+					if (k && k.refereeKey && k.blockRef === block.blockRef
+						&& (await this.#publicKeyOf(k.refereeKey)) === block.refereeRef) return true;
+				} catch (_) {}
+			}
+
+			// exchangeNote / productNote controller: vb IS the market note this block settles against.
+			if (block.exchangeNote && block.exchangeNote.noteType && vb.noteType === block.exchangeNote.noteType) return true;
+			if (block.productNote && (
+				(block.productNote.noteType && vb.noteType === block.productNote.noteType) ||
+				(block.productNote.exchangeID && vb.noteAddress === block.productNote.exchangeID)
+			)) return true;
+		} catch (e) { console.error(e); }
+		return false;
+	}
+
 	static async #validWitness(block, w, seenTags) {
 		if (!w || typeof w !== "object" || !w.verifyID || !w.Sign) return false;
 		if (w.blockID !== block.blockID || w.blockHash !== block.blockHash) return false;
@@ -30237,7 +30425,7 @@ static Base64 = {
 		if (!vb.chainTag || vb.chainTag === block.chainTag || seenTags.has(vb.chainTag)) return false;   // one entry per note, none on your own blocks
 		const ok = await this.Verify(w.Sign, vb.blockKey, this.#witnessText(block.blockID, block.blockHash, w.verifyID, w.verifyTime));
 		if (!ok) return false;
-		if (!(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
+		if (!(await this.#naturalWitness(block, vb)) && !(await this.#witnessQualified(vb, w.verifyTime)).ok) return false;
 		seenTags.add(vb.chainTag);
 		return true;
 	}
@@ -30349,8 +30537,12 @@ static Base64 = {
 			let signed = !!held;
 			if (!held && block.witnesses.length < this.#WITNESS_MAX) {
 				const verifyTime = String(this.currentTime());
-				const q = await this.#witnessQualified(mine, verifyTime);
-				if (!q.ok) return;   // this note doesn't qualify to witness yet
+				// Natural witnesses (counterparty, referee, exchangeNote/productNote controller) qualify
+				// outright; everyone else still needs to clear the generic stake/age/peer bar.
+				if (!(await this.#naturalWitness(block, mine))) {
+					const q = await this.#witnessQualified(mine, verifyTime);
+					if (!q.ok) return;   // this note doesn't qualify to witness yet
+				}
 				const entry = { verifyID: mine.blockID, verifyTime, blockID: block.blockID, blockHash: block.blockHash };
 				entry.Sign = await this.Sign(this.#note.blockKey,
 					this.#witnessText(entry.blockID, entry.blockHash, entry.verifyID, entry.verifyTime));
