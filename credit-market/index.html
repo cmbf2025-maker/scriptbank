@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1.0, shrink-to-fit=no">
+<link href="/images/icon512x512.png" rel="icon" />
+<title>Scriptbank - Credit Exchange</title>
+<meta name="description" content="Convert between Scriptbill credit types, deposit and withdraw against an exchange market.">
+<meta name="author" content="scriptbank.com.ng">
+
+<link rel='stylesheet' href='https://fonts.googleapis.com/css?family=Rubik:300,300i,400,400i,500,500i,700,700i,900,900i' type='text/css'>
+
+<link rel="stylesheet" type="text/css" href="/vendor/bootstrap/css/bootstrap.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/font-awesome/css/all.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/bootstrap-select/css/bootstrap-select.min.css" />
+<link rel="stylesheet" type="text/css" href="/vendor/currency-flags/css/currency-flags.min.css" />
+<link rel="stylesheet" type="text/css" href="/css/stylesheet.css" />
+<link rel="stylesheet" type="text/css" href="/css/css.css" />
+
+<style>
+  .tier-badge { display:inline-block; width:2.4rem; text-align:center; font-weight:600; }
+  .warn-banner { background:#fff8e1; border:1px solid #f0d58c; border-radius:8px; padding:.75rem 1rem; }
+</style>
+</head>
+<body>
+
+<div id="preloader"><div data-loader="circle-side"></div></div>
+
+<div id="main-wrapper">
+  <header id="header">
+    <div class="container">
+      <div class="header-row">
+        <div class="header-column justify-content-start">
+          <div class="logo"> <a class="d-flex" href="/index" title="Scriptbill Cryptonote"><img src="/images/scriptbankLogo2.png" alt="Scriptbank" /></a> </div>
+          <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#header-nav"> <span></span> <span></span> <span></span> </button>
+          <nav class="primary-menu navbar navbar-expand-lg">
+            <div id="header-nav" class="collapse navbar-collapse">
+              <ul class="navbar-nav mr-auto">
+                <li><a href="/dashboard">Dashboard</a></li>
+                <li><a href="/transactions">Transactions</a></li>
+                <li><a href="stock-market.html">Stock Exchange</a></li>
+                <li><a href="credit-exchange.html" class="text-primary">Credit Exchange</a></li>
+                <li><a href="/help">Help</a></li>
+                <li><a href="/login?loggout=TRUE">Logout</a></li>
+              </ul>
+            </div>
+          </nav>
+        </div>
+        <div class="header-column justify-content-end">
+          <nav class="login-signup navbar navbar-expand">
+            <ul class="navbar-nav">
+              <li><a href="/profile">Settings</a> </li>
+              <li class="align-items-center h-auto ml-sm-3"><a class="btn btn-outline-primary shadow-none d-none d-sm-block" href="/login?loggout=TRUE">Sign out</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="content" class="py-4">
+    <div class="container">
+
+      <div class="warn-banner mb-4">
+        <strong>Known gap:</strong> deposit/withdraw confirmation on the network side runs through
+        <code>initiateExchange()</code>, which currently returns early before its real logic runs. The forms
+        below call the real, working entry points (<code>depositFiat</code>, <code>withdrawCredit</code>,
+        <code>createScriptbillBudget</code>) - the transactions submit correctly, but the automatic
+        confirmation step needs that function finished before a deposit/withdraw fully settles end to end.
+      </div>
+
+      <div class="row">
+        <!-- Left Panel -->
+        <aside class="col-lg-3">
+          <div class="bg-light shadow-sm rounded p-3 mb-4">
+            <h5 class="mb-3"><i class="fas fa-exchange-alt"></i> Exchange Rate</h5>
+            <div class="form-group">
+              <label for="creditA">Credit A</label>
+              <input type="text" class="form-control" id="creditA" placeholder="e.g. NGNCRD" value="SBCRD">
+            </div>
+            <div class="form-group">
+              <label for="creditB">Credit B</label>
+              <input type="text" class="form-control" id="creditB" placeholder="e.g. USDCRD" value="aSBCRD">
+            </div>
+            <button class="btn btn-primary btn-block" id="getRateBtn">Get Rate</button>
+            <div id="rateResult" class="small mt-3"></div>
+          </div>
+
+          <div class="bg-light shadow-sm rounded p-3 mb-4">
+            <h5 class="mb-3"><i class="fas fa-layer-group"></i> SBCRD Tiers</h5>
+            <p class="text-muted small">Each letter is 1/10th of the one before it. aSBCRD = 1/10 SBCRD, bSBCRD = 1/100, and so on - at most 10 of the A tier, 100 of the B tier, etc.</p>
+            <table class="table table-sm mb-0" id="tierTable">
+              <tbody></tbody>
+            </table>
+          </div>
+        </aside>
+
+        <!-- Middle Panel -->
+        <div class="col-lg-9">
+
+          <!-- Deposit -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3"><i class="fas fa-download"></i> Deposit</h4>
+            <p class="text-muted small">A deposit doesn't need a note to submit - the exchange manager decides how much credit to send back against it, which may not equal the deposit value.</p>
+            <div class="form-row">
+              <div class="col-md-5 form-group">
+                <label for="depositAmount">Amount</label>
+                <input type="number" min="0" class="form-control" id="depositAmount" placeholder="e.g. 100">
+              </div>
+              <div class="col-md-5 form-group">
+                <label for="depositCredit">Credit type</label>
+                <input type="text" class="form-control" id="depositCredit" placeholder="e.g. BTCCRD" value="BTCCRD">
+              </div>
+              <div class="col-md-2 d-flex align-items-end form-group">
+                <button class="btn btn-primary btn-block" id="depositBtn">Deposit</button>
+              </div>
+            </div>
+            <div id="depositResult" class="small"></div>
+          </div>
+
+          <!-- Withdraw -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3"><i class="fas fa-upload"></i> Withdraw</h4>
+            <p class="text-muted small">Pulls credit at hand out of the exchange market's note value, up to what it's actually holding.</p>
+            <div class="form-row">
+              <div class="col-md-8 form-group">
+                <label for="withdrawValue">Value</label>
+                <input type="number" min="0" class="form-control" id="withdrawValue" placeholder="e.g. 100">
+              </div>
+              <div class="col-md-4 d-flex align-items-end form-group">
+                <button class="btn btn-outline-custom btn-block" id="withdrawBtn">Withdraw</button>
+              </div>
+            </div>
+            <div id="withdrawResult" class="small"></div>
+          </div>
+
+          <!-- Become an exchange manager -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3"><i class="fas fa-building-columns"></i> Create an Exchange Market</h4>
+            <p class="text-muted small">A CREATEBUDGET transaction, which has to exist before DEPOSIT or WITHDRAW can happen against this market.
+              The transValue is the tier's fixed value: 1 for SBCRD, 10 for aSBCRD, 100 for bSBCRD, and so on.</p>
+            <div class="form-row">
+              <div class="col-md-4 form-group">
+                <label for="exNoteType">Note type</label>
+                <input type="text" class="form-control" id="exNoteType" placeholder="e.g. NGNCRD or aSBCRD">
+              </div>
+              <div class="col-md-4 form-group">
+                <label for="exTierValue">Tier value (transValue)</label>
+                <input type="number" min="0" class="form-control" id="exTierValue" placeholder="e.g. 1">
+              </div>
+              <div class="col-md-4 d-flex align-items-end form-group">
+                <button class="btn btn-outline-custom btn-block" id="createBudgetBtn">Create</button>
+              </div>
+            </div>
+            <div id="createBudgetResult" class="small"></div>
+          </div>
+
+          <!-- Exchange note standing -->
+          <div class="card-custom p-4 mb-4">
+            <h4 class="text-5 mb-3">Exchange Note Standing</h4>
+            <p class="text-muted small">The three figures that make up a credit's value in the network: how much the market has minted (exchangeValue), what the market's note is currently holding (noteValue), and what it holds in its own mother credit.</p>
+            <div class="form-row">
+              <div class="col-md-8 form-group">
+                <label for="standingCredit">Credit type</label>
+                <input type="text" class="form-control" id="standingCredit" placeholder="e.g. NGNCRD">
+              </div>
+              <div class="col-md-4 d-flex align-items-end form-group">
+                <button class="btn btn-outline-custom btn-block" id="loadStandingBtn">Load</button>
+              </div>
+            </div>
+            <div class="row text-center" id="standingOut" style="display:none;">
+              <div class="col-4"><div class="text-muted small">Exchange Value (minted)</div><div class="text-5" id="standingExchangeValue">--</div></div>
+              <div class="col-4"><div class="text-muted small">Note Value (on hand)</div><div class="text-5" id="standingNoteValue">--</div></div>
+              <div class="col-4"><div class="text-muted small">Mother Value</div><div class="text-5" id="standingMotherValue">--</div></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/vendor/jquery/jquery.min.js"></script>
+<script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="/vendor/bootstrap-select/js/bootstrap-select.min.js"></script>
+<script src="/js/theme.js"></script>
+<script src="/vendor/daterangepicker/moment.min.js"></script>
+<script src="/vendor/daterangepicker/daterangepicker.js"></script>
+<script src="/js/supabase.js"></script>
+<script src="/js/crypto-js.js"></script>
+<script src="/js/scriptbill.js"></script>
+<script src="/js/qrcode.min.js"></script>
+
+<script>
+/*
+ * Credit exchange page logic - everything here calls the real Scriptbill static API
+ * (getExchangeValue, depositFiat, withdrawCredit, createScriptbillBudget). The one thing that's
+ * NOT wired to a real working call is deposit/withdraw confirmation, because initiateExchange()
+ * is currently a stub (see the banner at the top of the page).
+ */
+
+function money(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '--';
+  return n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+}
+
+const TIERS = ['SBCRD', 'aSBCRD', 'bSBCRD', 'cSBCRD', 'dSBCRD', 'eSBCRD'];
+function renderTiers() {
+  const body = document.querySelector('#tierTable tbody');
+  body.innerHTML = '';
+  TIERS.forEach((t, i) => {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td class="tier-badge">${t}</td><td class="text-muted small">1 / 10<sup>${i}</sup> of SBCRD, max ${Math.pow(10, i) || 1} in circulation</td>`;
+    body.appendChild(row);
+  });
+}
+renderTiers();
+
+document.getElementById('getRateBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('rateResult');
+  const a = document.getElementById('creditA').value.trim();
+  const b = document.getElementById('creditB').value.trim();
+  if (!a || !b) { resultEl.textContent = 'Enter both credit types.'; return; }
+  resultEl.textContent = 'Checking...';
+  try {
+    const [rateAtoB, rateBtoA] = await Scriptbill.getExchangeValue(a, b);
+    resultEl.innerHTML = `1 ${a} buys <strong>${money(rateAtoB)}</strong> ${b}<br>1 ${b} buys <strong>${money(rateBtoA)}</strong> ${a}`;
+  } catch (e) {
+    resultEl.textContent = e.message;
+  }
+});
+
+document.getElementById('depositBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('depositResult');
+  const amount = Number(document.getElementById('depositAmount').value);
+  const creditType = document.getElementById('depositCredit').value.trim() || 'BTCCRD';
+  if (!amount) { resultEl.textContent = 'Enter an amount.'; return; }
+  resultEl.textContent = 'Submitting...';
+  try {
+    const ok = await Scriptbill.depositFiat(amount, creditType);
+    resultEl.textContent = ok ? 'Deposit submitted - waiting on the exchange market to credit it back.' : 'Rejected - check the credit type and try again.';
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+document.getElementById('withdrawBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('withdrawResult');
+  const value = Number(document.getElementById('withdrawValue').value);
+  if (!value) { resultEl.textContent = 'Enter a value.'; return; }
+  resultEl.textContent = 'Submitting...';
+  try {
+    const ok = await Scriptbill.withdrawCredit(value);
+    resultEl.textContent = ok ? 'Withdrawal submitted.' : 'Rejected - you may be asking for more than the market is holding.';
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+document.getElementById('createBudgetBtn').addEventListener('click', async () => {
+  const resultEl = document.getElementById('createBudgetResult');
+  const noteType = document.getElementById('exNoteType').value.trim();
+  const tierValue = Number(document.getElementById('exTierValue').value);
+  if (!noteType || !tierValue) { resultEl.textContent = 'Enter a note type and tier value.'; return; }
+  resultEl.textContent = 'Submitting CREATEBUDGET...';
+  try {
+    const ok = await Scriptbill.createScriptbillBudget({ transType: 'CREATEBUDGET', noteType, transValue: tierValue, budgetType: 'business' });
+    resultEl.textContent = ok ? 'Exchange market budget created.' : 'Rejected - see console for details.';
+  } catch (e) { resultEl.textContent = e.message; }
+});
+
+document.getElementById('loadStandingBtn').addEventListener('click', async () => {
+  const creditType = document.getElementById('standingCredit').value.trim();
+  if (!creditType) return;
+  try {
+    const exchangeNote = await Scriptbill.getCurrentExchangeNote(creditType);
+    if (!exchangeNote) { alert('No exchange note found for that credit type.'); return; }
+    document.getElementById('standingExchangeValue').textContent = money(exchangeNote.exchangeValue);
+    document.getElementById('standingNoteValue').textContent = money(exchangeNote.noteValue);
+    document.getElementById('standingMotherValue').textContent = money(exchangeNote.motherValue);
+    document.getElementById('standingOut').style.display = 'flex';
+  } catch (e) { alert(e.message); }
+});
+</script>
+
+</body>
+</html>
